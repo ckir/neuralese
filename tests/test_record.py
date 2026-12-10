@@ -1,0 +1,313 @@
+import json
+from dataclasses import asdict, fields
+
+import pytest
+
+from neuralese.records import StoredRecord
+from neuralese.scoring.compare import Comparison, compare
+from neuralese.scoring.record import (
+    BareScoreError,
+    FinalExistsError,
+    ScoreRecord,
+    make_record,
+    render,
+    to_json,
+    write_final,
+)
+
+GOOD = [1.0, 0.9, 1.0, 0.8, 1.0, 0.9, 1.0, 0.95]
+BAD = [0.1, 0.0, 0.2, 0.1, 0.0, 0.1, 0.2, 0.1]
+
+
+def _comparison(name, kind, *, passed, rule="beats") -> Comparison:
+    return Comparison(
+        name=name,
+        kind=kind,
+        translator=0.8,
+        other=0.5 if passed else 0.9,
+        margin=0.3 if passed else -0.1,
+        seed_figure=0.01,
+        item_figure=0.02,
+        rule=rule,
+        passed=passed,
+    )
+
+
+def _record(comparisons, *, split="development", what="messages/transfer/target") -> ScoreRecord:
+    return make_record(
+        what=what,
+        split=split,
+        n_items=8,
+        translator=0.8,
+        comparisons=comparisons,
+        deciding="overall",
+        parts={"held-out": 0.75, "seen": 0.85},
+        model={"id": "tiny-model", "revision": "abc123"},
+        data_sha256="0" * 64,
+        number_format="float32",
+        seeds=(0, 1, 2),
+    )
+
+
+def _passing():
+    return [
+        _comparison("direct", "baseline", passed=True),
+        _comparison("random", "control", passed=True),
+    ]
+
+
+def test_refuses_without_control():
+    with pytest.raises(BareScoreError, match="a translator score is never reported on its own"):
+        _record([_comparison("direct", "baseline", passed=True)])
+
+
+def test_refuses_without_baseline():
+    with pytest.raises(BareScoreError, match="a translator score is never reported on its own"):
+        _record([_comparison("random", "control", passed=True)])
+
+
+def test_refuses_no_comparisons():
+    with pytest.raises(BareScoreError):
+        _record([])
+
+
+def test_reference_and_earlier_stage_alone_do_not_satisfy_the_requirement():
+    with pytest.raises(BareScoreError):
+        _record(
+            [
+                _comparison("a", "reference", passed=True),
+                _comparison("b", "earlier-stage", passed=True),
+            ]
+        )
+
+
+def test_rejects_unknown_split():
+    with pytest.raises(ValueError):
+        _record(_passing(), split="train")
+
+
+def test_verdict_true_when_every_gate_passes():
+    assert _record(_passing()).verdict is True
+
+
+def test_verdict_needs_every_gate():
+    rec = _record(
+        [
+            _comparison("direct", "baseline", passed=False),
+            _comparison("other-baseline", "baseline", passed=True),
+            _comparison("random", "control", passed=True),
+        ]
+    )
+    assert rec.verdict is False
+
+
+def test_failed_control_fails_the_verdict():
+    rec = _record(
+        [
+            _comparison("direct", "baseline", passed=True),
+            _comparison("random", "control", passed=False),
+        ]
+    )
+    assert rec.verdict is False
+    assert "not better than random" in render(rec)
+
+
+def test_reference_does_not_affect_verdict():
+    failing_reference = _record(_passing() + [_comparison("ceiling", "reference", passed=False)])
+    assert failing_reference.verdict is True
+    rendered = render(failing_reference)
+    assert "PASS" in rendered
+    assert "not better than ceiling" not in rendered
+
+    passing_reference = _record(
+        [
+            _comparison("direct", "baseline", passed=False),
+            _comparison("random", "control", passed=True),
+            _comparison("ceiling", "reference", passed=True),
+        ]
+    )
+    assert passing_reference.verdict is False
+
+
+def test_failed_earlier_stage_comparison_fails_the_verdict():
+    rec = _record(
+        _passing() + [_comparison("stage-0", "earlier-stage", passed=False, rule="not_worse")]
+    )
+    assert rec.verdict is False
+    rendered = render(rec)
+    assert "not as good as stage-0" in rendered
+    assert "not better than stage-0" not in rendered
+
+
+def test_passing_earlier_stage_keeps_the_verdict():
+    rec = _record(
+        _passing() + [_comparison("stage-0", "earlier-stage", passed=True, rule="not_worse")]
+    )
+    assert rec.verdict is True
+
+
+def test_render_names_the_failed_baseline():
+    rec = _record(
+        [
+            _comparison("direct", "baseline", passed=False),
+            _comparison("random", "control", passed=True),
+        ]
+    )
+    rendered = render(rec)
+    assert "not better than direct" in rendered
+    assert "PASS" not in rendered
+
+
+def test_render_names_every_failed_comparison_in_order():
+    rec = _record(
+        [
+            _comparison("direct", "baseline", passed=False),
+            _comparison("random", "control", passed=False),
+            _comparison("stage-0", "earlier-stage", passed=False, rule="not_worse"),
+        ]
+    )
+    rendered = render(rec)
+    first = rendered.index("not better than direct")
+    second = rendered.index("not better than random")
+    third = rendered.index("not as good as stage-0")
+    assert first < second < third
+
+
+def test_render_prints_pass_when_verdict_is_true():
+    rendered = render(_record(_passing()))
+    assert "PASS" in rendered
+    assert "not better than" not in rendered
+    assert "not as good as" not in rendered
+
+
+def test_render_lists_every_comparison_score():
+    comparisons = [
+        Comparison("direct", "baseline", 0.8, 0.4125, 0.3875, 0.011, 0.022, "beats", True),
+        Comparison("random", "control", 0.8, 0.0625, 0.7375, 0.033, 0.044, "beats", True),
+        Comparison("ceiling", "reference", 0.8, 0.9375, -0.1375, 0.055, 0.066, "beats", False),
+    ]
+    rendered = render(_record(comparisons))
+    lines = rendered.splitlines()
+    for comparison in comparisons:
+        (line,) = [line for line in lines if comparison.name in line and "vs" in line]
+        assert f"{comparison.other:.4f}" in line
+        assert f"{comparison.margin:+.4f}" in line
+        assert f"{comparison.seed_figure:.4f}" in line
+        assert f"{comparison.item_figure:.4f}" in line
+    translator_lines = [line for line in lines if line.startswith("translator")]
+    assert len(translator_lines) == 1
+    assert "0.8000" in translator_lines[0]
+
+
+def test_render_translator_line_precedes_comparison_lines():
+    lines = render(_record(_passing())).splitlines()
+    translator_at = next(i for i, line in enumerate(lines) if line.startswith("translator"))
+    direct_at = next(i for i, line in enumerate(lines) if "direct" in line)
+    assert translator_at < direct_at
+
+
+def test_render_prints_provenance():
+    rec = _record(_passing())
+    rendered = render(rec)
+    assert rec.code_version in rendered
+    assert rec.data_sha256 in rendered
+    assert rec.number_format in rendered
+    assert "tiny-model" in rendered
+    assert "0, 1, 2" in rendered
+    for name, version in rec.library_versions.items():
+        assert name in rendered
+        assert version in rendered
+
+
+def test_render_refuses_a_bare_record():
+    rec = _record(_passing())
+    bare = ScoreRecord(**{**{f.name: getattr(rec, f.name) for f in fields(rec)}, "comparisons": ()})
+    with pytest.raises(BareScoreError):
+        render(bare)
+
+
+def test_make_record_stamps_provenance():
+    rec = _record(_passing())
+    assert rec.code_version
+    assert set(rec.library_versions) == {"python", "torch", "transformers"}
+    assert rec.seeds == (0, 1, 2)
+    assert isinstance(rec.comparisons, tuple)
+
+
+def test_works_with_real_comparisons():
+    comparisons = [
+        compare("direct", "baseline", GOOD, BAD, per_seed_scores=[0.8, 0.82, 0.81]),
+        compare("random", "control", GOOD, BAD, per_seed_scores=[0.8, 0.82, 0.81]),
+    ]
+    rec = _record(comparisons)
+    assert rec.verdict is True
+    assert "PASS" in render(rec)
+
+
+def test_model_may_hold_a_stored_record():
+    stored = StoredRecord(
+        part_type="listener",
+        role="scoring listener",
+        split="none",
+        seed=None,
+        number_format="float32",
+        code_version="abc",
+        inputs={"base_model": "m"},
+    )
+    rec = make_record(
+        what="x/y",
+        split="development",
+        n_items=1,
+        translator=0.5,
+        comparisons=_passing(),
+        deciding="overall",
+        parts={},
+        model=asdict(stored),
+        data_sha256="0" * 64,
+        number_format="float32",
+        seeds=(0,),
+    )
+    assert json.loads(to_json(rec))["model"]["inputs"] == {"base_model": "m"}
+
+
+def test_json_round_trips_all_fields():
+    rec = _record(_passing() + [_comparison("ceiling", "reference", passed=False)], split="test")
+    data = json.loads(to_json(rec))
+    assert set(data) == {field.name for field in fields(ScoreRecord)}
+    assert data["split"] == "test"
+    assert data["deciding"] == "overall"
+    assert data["what"] == rec.what
+    assert data["n_items"] == rec.n_items
+    assert data["translator"] == rec.translator
+    assert data["verdict"] is True
+    assert data["parts"] == rec.parts
+    assert data["model"] == rec.model
+    assert data["data_sha256"] == rec.data_sha256
+    assert data["number_format"] == rec.number_format
+    assert data["seeds"] == [0, 1, 2]
+    assert data["code_version"] == rec.code_version
+    assert data["library_versions"] == rec.library_versions
+    assert data["comparisons"] == [asdict(c) for c in rec.comparisons]
+
+
+def test_write_final_writes_named_file(tmp_path):
+    rec = _record(_passing(), split="test")
+    path = write_final(rec, tmp_path)
+    assert path == tmp_path / "messages_transfer_target.final.json"
+    assert json.loads(path.read_text()) == json.loads(to_json(rec))
+
+
+def test_write_final_once(tmp_path):
+    rec = _record(_passing(), split="test")
+    path = write_final(rec, tmp_path)
+    original = path.read_text()
+    with pytest.raises(FinalExistsError, match="messages_transfer_target.final.json"):
+        write_final(rec, tmp_path)
+    assert path.read_text() == original
+
+
+def test_write_final_rejects_development(tmp_path):
+    rec = _record(_passing(), split="development")
+    with pytest.raises(ValueError):
+        write_final(rec, tmp_path)
+    assert list(tmp_path.iterdir()) == []
