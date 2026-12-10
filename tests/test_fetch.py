@@ -1,4 +1,5 @@
 import hashlib
+import http.client
 import io
 
 import pytest
@@ -71,6 +72,22 @@ def test_interrupted_download_leaves_nothing_and_retries(tmp_path):
     assert list(tmp_path.iterdir()) == []
     path = fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=good_opener)
     assert path.read_bytes() == PAYLOAD
+
+
+class TruncatedStream(io.BytesIO):
+    def read(self, size=-1):
+        if self.tell() > 0:
+            raise http.client.IncompleteRead(b"")
+        return super().read(16)
+
+
+def test_http_protocol_error_raises_fetch_error_and_leaves_nothing(tmp_path):
+    with pytest.raises(fetch.FetchError) as e:
+        fetch.fetch_pinned(
+            URL, GOOD_SHA, "model.bin", opener=lambda url: TruncatedStream(PAYLOAD)
+        )
+    assert URL in str(e.value)
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_open_failure_raises_fetch_error_with_url(tmp_path):

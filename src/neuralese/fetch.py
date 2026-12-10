@@ -1,5 +1,6 @@
 """Checksum-pinned downloads into a local cache."""
 
+import http.client
 import os
 import urllib.request
 from pathlib import Path
@@ -40,7 +41,7 @@ def fetch_pinned(
             with opener(url) as response, open(part, "wb") as handle:
                 for chunk in iter(lambda: response.read(_CHUNK), b""):
                     handle.write(chunk)
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:
             raise FetchError(f"download of {url} failed: {error}") from error
         found = sha256_file(part)
         if found != sha256:
