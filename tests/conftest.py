@@ -123,3 +123,12 @@ def spaced_tokenizer_lm() -> LoadedModel:
 def sample_csv() -> Path:
     """A small hand-written file with the real question columns; uids 4 and 7 fall in the test split."""
     return Path(__file__).parent / "data" / "twohop_sample.csv"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def single_threaded_torch():
+    """On the tiny test models torch's default thread pool costs far more than it saves."""
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    yield
+    torch.set_num_threads(previous)

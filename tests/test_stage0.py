@@ -51,16 +51,29 @@ def test_phase_log_end_has_peak_and_seconds(tmp_path):
     assert end["peak_rss_mb"] >= start["rss_mb"]
 
 
-def test_phase_log_peak_never_falls_between_phases(tmp_path):
+def test_phase_log_records_the_memory_the_process_reports_in_each_phase(tmp_path, monkeypatch):
+    # scripted readings: the high-water mark rises in phase "b", the phase that needed the memory
+    readings = {"VmRSS": iter([100.0, 150.0, 120.0]), "VmHWM": iter([110.0, 400.0, 400.0])}
+    monkeypatch.setattr(stage0, "_status_mb", lambda field: next(readings[field]))
     log = PhaseLog(tmp_path / "p.jsonl")
     for name in ("a", "b", "c"):
         with log.phase(name):
-            if name == "b":
-                ballast = bytearray(64 * 1024 * 1024)
-                ballast[::4096] = b"x" * len(ballast[::4096])  # touch the pages so they count as resident
-    peaks = [rec["peak_rss_mb"] for rec in lines_of(tmp_path / "p.jsonl") if rec["event"] == "end"]
-    assert peaks == sorted(peaks)
-    assert peaks[1] > peaks[0]  # the phase that needed the memory is the one where the peak rises
+            pass
+    records = lines_of(tmp_path / "p.jsonl")
+    assert [(r["phase"], r["event"], r.get("rss_mb"), r.get("peak_rss_mb")) for r in records] == [
+        ("a", "start", 100.0, None),
+        ("a", "end", None, 110.0),
+        ("b", "start", 150.0, None),
+        ("b", "end", None, 400.0),
+        ("c", "start", 120.0, None),
+        ("c", "end", None, 400.0),
+    ]
+    assert log.peaks() == {"a": 110.0, "b": 400.0, "c": 400.0}
+
+
+def test_status_mb_reads_the_proc_status_fields():
+    resident, high_water = stage0._status_mb("VmRSS"), stage0._status_mb("VmHWM")
+    assert resident > 0 and high_water >= resident
 
 
 def test_phase_log_end_is_written_when_the_work_fails(tmp_path):
