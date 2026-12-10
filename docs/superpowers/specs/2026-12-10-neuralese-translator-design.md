@@ -181,7 +181,9 @@ Shared by both halves.
   it depends on (base model and revision, corpus checksum, question-set checksum, fitting-text
   checksum, layer), leaving out the ones that do not apply. A mismatch message names the field and
   shows expected against found. Loading one whose record is missing or does not
-  match stops with a message that says what to run. So does a missing model, a failed model download or
+  match stops with a message that says what to run. The one exception, by the owner's ruling: a record
+  that differs only in code version loads with a warning, since otherwise every commit would invalidate
+  every trained model. So does a missing model, a failed model download or
   a model that needs a licence the owner has not accepted.
 
 ### Stage 2: messages

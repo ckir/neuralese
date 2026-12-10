@@ -201,7 +201,7 @@ def check_record(artifact: Path, expected: StoredRecord, *, remedy: str) -> Stor
 - `"{artifact} has no stored record. Run: {remedy}"`
 - `"{artifact}: stored record field '{field}' expected {expected!r}, found {found!r}. Run: {remedy}"` (the first differing field in declaration order; for `inputs`, the field name is `inputs.<key>`).
 
-`code_version` is compared like every other field, as the spec says. (Flagged for the owner in the hand-over: read literally this invalidates every saved part on every commit.)
+`code_version` is the one exception (owner's ruling, 2026-12-10): a differing `code_version` does not raise. `check_record` emits `warnings.warn("{artifact}: made by code version {found}, now running {expected}", RecordWarning)` and returns the stored record. Every other field still raises. `class RecordWarning(UserWarning)` is part of this module.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -214,6 +214,11 @@ def test_field_mismatch_names_field_and_both_values(tmp_path):
     assert "field 'seed' expected 2, found 1" in str(e.value)
 def test_input_mismatch_names_the_key(tmp_path)     # "field 'inputs.corpus_sha256' expected"
 def test_role_distinguishes_two_listeners(tmp_path) # same everything, role differs -> RecordError naming 'role'
+def test_code_version_mismatch_warns_and_loads(tmp_path):
+    with pytest.warns(records.RecordWarning, match="made by code version abc1234, now running def5678"):
+        got = check_record(artifact, expected_with_def5678, remedy="x")
+    assert got.code_version == "abc1234"
+def test_code_version_mismatch_does_not_hide_another_mismatch(tmp_path)   # code version and seed both differ -> RecordError naming 'seed'
 ```
 
 - [ ] **Step 2: Run to see them fail.**
@@ -749,7 +754,7 @@ Runs only after Task 13 has fixed the model. Top-level session only.
 
 - **Spec coverage.** Stage 0: install and end-to-end check (Tasks 1, 8, 12, 13); two libraries only and CPU build (Task 1); both number formats (Task 13); candidate measurements, selection rule and both floors (Tasks 13, 14); test questions set aside (Tasks 9, 12, 14); scoring-run sizing (Task 13 Step 9); funnel and per-phase memory log (Tasks 11, 12); timing discipline (Task 13). Stage 1: score record fields (Task 7); controls (Task 5); no bare score (Task 7); pass rules (Task 4); three-way split (Tasks 6, 9); final-once and JSON (Task 7); pinned revisions and lockfile (Task 1); stored records and stop-with-message (Tasks 3, 8).
 - **Decisions this plan makes that the spec left open,** each stated where it is used: TwoHopFact as the question source; split by middle fact with detector hold-out by first-step relation; "answers correctly" as a first-token rule; survivors counted as questions in surviving pairs; the item figure as a half-width; `write_final` refusing a second write; the common-first-word list; one short form per name being its last word; the three relations held out for detectors; models cached under the project cache directory.
-- **Open point for the owner:** the stored record compares code version like any other field (Task 3), as the spec says. In practice this invalidates every saved part on every commit. Built as written; the owner may prefer a warning.
+- **Settled by the owner (2026-12-10):** a stored record whose code version differs loads with a warning; every other mismatch stops (Task 3). The design document was updated to match.
 - **Not verified here:** that `uv`'s index routing in Task 1 Step 1 yields the CPU build (Step 2 checks it); whether `bfloat16` works on this processor (Task 13 measures it); any speed (Task 13 measures it).
 
 ## Stand-downs
