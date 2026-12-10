@@ -1,5 +1,7 @@
 """Shared fixtures: tiny randomly initialised models, built offline from local configs."""
 
+from pathlib import Path
+
 import pytest
 import torch
 from tokenizers import Tokenizer, models, pre_tokenizers
@@ -71,3 +73,9 @@ def tiny_lm(request) -> LoadedModel:
         revision="none",
         number_format="float32",
     )
+
+
+@pytest.fixture
+def sample_csv() -> Path:
+    """A small hand-written file with the real question columns; uids 4 and 7 fall in the test split."""
+    return Path(__file__).parent / "data" / "twohop_sample.csv"
