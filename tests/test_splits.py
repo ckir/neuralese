@@ -1,0 +1,27 @@
+from collections import Counter
+
+from neuralese.scoring.splits import SPLITS, split_of
+
+
+def test_stable_values():
+    # Computed once, independently, with hashlib only:
+    # int(sha256(f"0:{group}").hexdigest(), 16) % 100 -> alpha 25, g1 63, beta 81.
+    assert SPLITS == ("train", "development", "test")
+    assert split_of("alpha", seed=0) == "train"
+    assert split_of("g1", seed=0) == "development"
+    assert split_of("beta", seed=0) == "test"
+    assert split_of("alpha") == "train"  # seed defaults to 0
+
+
+def test_proportions():
+    counts = Counter(split_of(f"g{i}") for i in range(10_000))
+    assert set(counts) == set(SPLITS)
+    assert 5_800 <= counts["train"] <= 6_200
+    assert 1_800 <= counts["development"] <= 2_200
+    assert 1_800 <= counts["test"] <= 2_200
+
+
+def test_seed_changes_assignment():
+    groups = [f"g{i}" for i in range(1_000)]
+    differing = sum(split_of(g, seed=0) != split_of(g, seed=1) for g in groups)
+    assert differing >= 300
