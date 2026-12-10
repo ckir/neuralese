@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import torch
-from tokenizers import Tokenizer, models, pre_tokenizers
+from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
 from transformers import (
     GPTNeoXConfig,
     GPTNeoXForCausalLM,
@@ -70,6 +70,50 @@ def tiny_lm(request) -> LoadedModel:
         model=model,
         tokenizer=tokenizer,
         model_id="tiny",
+        revision="none",
+        number_format="float32",
+    )
+
+
+# Text the byte-level tokenizer below is trained on, all in memory.
+SPACED_TRAINING_TEXT = (
+    *CHECK_PROMPTS,
+    " ".join(EXTRA_WORDS),
+    "George Orwell wrote Animal Farm and Nineteen Eighty-Four.",
+    "The author of Animal Farm was born in India. The capital of France is called Paris.",
+    "Orwell was born in Motihari. The author of Dune was born in Brooklyn.",
+)
+
+
+def spaced_tokenizer() -> PreTrainedTokenizerFast:
+    """A byte-level BPE tokenizer (vocabulary size 300) trained in memory: ' Orwell' and 'Orwell' start differently."""
+    tok = Tokenizer(models.BPE())
+    tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    tok.decoder = decoders.ByteLevel()
+    tok.train_from_iterator(
+        SPACED_TRAINING_TEXT,
+        trainers.BpeTrainer(
+            vocab_size=300,
+            special_tokens=[END_OF_TEXT],
+            initial_alphabet=pre_tokenizers.ByteLevel.alphabet(),
+            show_progress=False,
+        ),
+    )
+    return PreTrainedTokenizerFast(
+        tokenizer_object=tok,
+        eos_token=END_OF_TEXT,
+        pad_token=END_OF_TEXT,
+        padding_side="left",
+    )
+
+
+@pytest.fixture
+def spaced_tokenizer_lm() -> LoadedModel:
+    tokenizer = spaced_tokenizer()
+    return LoadedModel(
+        model=_tiny_model("qwen2", len(tokenizer)).eval(),
+        tokenizer=tokenizer,
+        model_id="tiny-spaced",
         revision="none",
         number_format="float32",
     )
