@@ -1,5 +1,5 @@
 import json
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 
 import pytest
 
@@ -311,3 +311,84 @@ def test_write_final_rejects_development(tmp_path):
     with pytest.raises(ValueError):
         write_final(rec, tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+
+def _bare(rec: ScoreRecord) -> ScoreRecord:
+    return replace(rec, comparisons=(_comparison("direct", "baseline", passed=True),))
+
+
+@pytest.mark.parametrize("kind", ["Baseline", "controls", "earlier_stage", "", "ceiling"])
+def test_make_record_rejects_an_unknown_comparison_kind(kind):
+    with pytest.raises(ValueError, match=repr(kind)):
+        _record(_passing() + [_comparison("typo", kind, passed=False)])
+
+
+def test_unknown_kind_is_not_a_bare_score_error():
+    with pytest.raises(ValueError) as caught:
+        _record(_passing() + [_comparison("typo", "Baseline", passed=True)])
+    assert not isinstance(caught.value, BareScoreError)
+
+
+def test_failed_comparison_of_unlisted_kind_fails_the_verdict_and_is_named():
+    rec = _record(_passing())
+    forged = replace(rec, comparisons=rec.comparisons + (_comparison("typo", "Baseline", passed=False),))
+    with pytest.raises(ValueError, match="verdict does not match comparisons"):
+        render(forged)
+    consistent = replace(forged, verdict=False)
+    assert "not better than typo" in render(consistent)
+    assert "PASS" not in render(consistent)
+
+
+def test_to_json_refuses_a_bare_record():
+    with pytest.raises(BareScoreError, match="a translator score is never reported on its own"):
+        to_json(_bare(_record(_passing())))
+
+
+def test_write_final_refuses_a_bare_record_and_creates_no_file(tmp_path):
+    with pytest.raises(BareScoreError):
+        write_final(_bare(_record(_passing(), split="test")), tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_render_refuses_a_stored_verdict_that_contradicts_the_comparisons():
+    rec = _record(
+        [
+            _comparison("direct", "baseline", passed=False),
+            _comparison("random", "control", passed=True),
+        ]
+    )
+    with pytest.raises(ValueError, match="verdict does not match comparisons"):
+        render(replace(rec, verdict=True))
+
+
+def test_to_json_refuses_a_stored_verdict_that_contradicts_the_comparisons():
+    rec = _record(_passing())
+    with pytest.raises(ValueError, match="verdict does not match comparisons"):
+        to_json(replace(rec, verdict=False))
+
+
+def test_write_final_refuses_a_contradicting_verdict_and_creates_no_file(tmp_path):
+    rec = _record(_passing(), split="test")
+    with pytest.raises(ValueError, match="verdict does not match comparisons"):
+        write_final(replace(rec, verdict=False), tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_final_leaves_no_file_when_serialisation_fails(tmp_path):
+    rec = replace(_record(_passing(), split="test"), model={"id": object()})
+    with pytest.raises(TypeError):
+        write_final(rec, tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_to_json_refuses_nan():
+    rec = replace(_record(_passing()), translator=float("nan"))
+    with pytest.raises(ValueError):
+        to_json(rec)
+
+
+def test_failed_final_write_does_not_block_a_later_good_one(tmp_path):
+    good = _record(_passing(), split="test")
+    with pytest.raises(TypeError):
+        write_final(replace(good, model={"id": object()}), tmp_path)
+    assert write_final(good, tmp_path).exists()

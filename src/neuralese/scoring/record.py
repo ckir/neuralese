@@ -8,7 +8,7 @@ from neuralese.provenance import code_version, library_versions
 from neuralese.scoring.compare import Comparison
 
 _SPLITS = ("development", "test")
-_GATING_KINDS = ("baseline", "control", "earlier-stage")
+_KINDS = ("baseline", "control", "earlier-stage", "reference")
 
 
 class BareScoreError(ValueError):
@@ -43,6 +43,18 @@ def _require_baseline_and_control(comparisons: tuple[Comparison, ...]) -> None:
         raise BareScoreError("a translator score is never reported on its own")
 
 
+def _derived_verdict(comparisons: tuple[Comparison, ...]) -> bool:
+    """True when every comparison that is not a reference passed."""
+    return all(comparison.passed for comparison in comparisons if comparison.kind != "reference")
+
+
+def _check_consistent(record: ScoreRecord) -> None:
+    """A record may be shown or serialised only if it is not bare and its verdict is derived."""
+    _require_baseline_and_control(record.comparisons)
+    if record.verdict != _derived_verdict(record.comparisons):
+        raise ValueError("verdict does not match comparisons")
+
+
 def make_record(
     *,
     what: str,
@@ -60,17 +72,20 @@ def make_record(
     if split not in _SPLITS:
         raise ValueError(f"split must be one of {_SPLITS}, got {split!r}")
     comparisons = tuple(comparisons)
+    for comparison in comparisons:
+        if comparison.kind not in _KINDS:
+            raise ValueError(
+                f"comparison {comparison.name!r} has kind {comparison.kind!r}, "
+                f"which must be one of {_KINDS}"
+            )
     _require_baseline_and_control(comparisons)
-    verdict = all(
-        comparison.passed for comparison in comparisons if comparison.kind in _GATING_KINDS
-    )
     return ScoreRecord(
         what=what,
         split=split,
         n_items=n_items,
         translator=translator,
         comparisons=comparisons,
-        verdict=verdict,
+        verdict=_derived_verdict(comparisons),
         deciding=deciding,
         parts=dict(parts),
         model=dict(model),
@@ -99,10 +114,10 @@ def _failure_line(comparison: Comparison) -> str:
 def render(record: ScoreRecord) -> str:
     """The report: translator line, one line per comparison, the verdict, then provenance.
 
-    Only comparisons that count toward the verdict are named as failures; a reference
-    comparison is shown but never fails the score.
+    Every failed comparison except a reference is named; a reference comparison is shown
+    but never fails the score.
     """
-    _require_baseline_and_control(record.comparisons)
+    _check_consistent(record)
     lines = [
         f"translator ({record.what}, {record.split}, {record.n_items} items): "
         f"{record.translator:.4f}"
@@ -114,7 +129,7 @@ def render(record: ScoreRecord) -> str:
         lines.extend(
             _failure_line(comparison)
             for comparison in record.comparisons
-            if comparison.kind in _GATING_KINDS and not comparison.passed
+            if comparison.kind != "reference" and not comparison.passed
         )
     lines.append(f"deciding measure: {record.deciding}")
     for name, value in record.parts.items():
@@ -130,17 +145,19 @@ def render(record: ScoreRecord) -> str:
 
 
 def to_json(record: ScoreRecord) -> str:
-    return json.dumps(asdict(record), sort_keys=True, indent=2) + "\n"
+    _check_consistent(record)
+    return json.dumps(asdict(record), sort_keys=True, indent=2, allow_nan=False) + "\n"
 
 
 def write_final(record: ScoreRecord, directory: Path) -> Path:
     """Write a test-split record once; a second write for the same measurement is refused."""
     if record.split != "test":
         raise ValueError(f"only test-split records are written as final, got {record.split!r}")
+    text = to_json(record)  # before the file exists: a failure here must leave nothing behind
     path = directory / (record.what.replace("/", "_") + ".final.json")
     try:
         with open(path, "x") as handle:
-            handle.write(to_json(record))
+            handle.write(text)
     except FileExistsError:
         raise FinalExistsError(f"{path} already exists; a final score is written once") from None
     return path
