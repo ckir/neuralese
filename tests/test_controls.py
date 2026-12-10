@@ -1,0 +1,73 @@
+import pytest
+import torch
+
+from neuralese.scoring.controls import random_direction_like, unrelated
+
+
+def _gen(seed: int) -> torch.Generator:
+    return torch.Generator().manual_seed(seed)
+
+
+def test_random_direction_keeps_length():
+    x = torch.randn(50, 64, generator=_gen(1)) * 3.0
+    out = random_direction_like(x, generator=_gen(2))
+    assert out.shape == x.shape
+    torch.testing.assert_close(out.norm(dim=1), x.norm(dim=1), rtol=1e-4, atol=0.0)
+
+
+def test_random_direction_is_not_the_input():
+    x = torch.randn(50, 256, generator=_gen(1))
+    out = random_direction_like(x, generator=_gen(2))
+    cosine = torch.nn.functional.cosine_similarity(out, x, dim=1)
+    assert (cosine < 0.5).all()
+
+
+def test_zero_row_stays_zero_without_nan():
+    x = torch.randn(5, 16, generator=_gen(1))
+    x[2] = 0.0
+    out = random_direction_like(x, generator=_gen(2))
+    assert not torch.isnan(out).any()
+    assert torch.equal(out[2], torch.zeros(16))
+    assert (out[[0, 1, 3, 4]].norm(dim=1) > 0).all()
+
+
+def test_random_direction_keeps_dtype():
+    x = torch.randn(8, 32, generator=_gen(1)).to(torch.bfloat16)
+    out = random_direction_like(x, generator=_gen(2))
+    assert out.dtype == torch.bfloat16
+    assert out.shape == x.shape
+    assert not torch.isnan(out.float()).any()
+
+
+def test_reproducible_with_same_generator_seed():
+    x = torch.randn(10, 32, generator=_gen(1))
+    a = random_direction_like(x, generator=_gen(7))
+    b = random_direction_like(x, generator=_gen(7))
+    c = random_direction_like(x, generator=_gen(8))
+    assert torch.equal(a, b)
+    assert not torch.equal(a, c)
+
+
+@pytest.mark.parametrize("n", [2, 3, 10])
+def test_unrelated_moves_every_row(n):
+    x = torch.arange(n * 4, dtype=torch.float32).reshape(n, 4)  # all rows distinct
+    for seed in range(20):
+        out = unrelated(x, generator=_gen(seed))
+        assert out.shape == x.shape
+        assert not (out == x).all(dim=1).any()
+        assert sorted(map(tuple, out.tolist())) == sorted(map(tuple, x.tolist()))
+
+
+def test_unrelated_uses_the_generator():
+    x = torch.arange(10, dtype=torch.float32).reshape(10, 1)
+    a = unrelated(x, generator=_gen(0))
+    a_again = unrelated(x, generator=_gen(0))
+    b = unrelated(x, generator=_gen(1))
+    assert torch.equal(a, a_again)
+    assert not torch.equal(a, b)
+
+
+@pytest.mark.parametrize("n", [0, 1])
+def test_unrelated_needs_two(n):
+    with pytest.raises(ValueError):
+        unrelated(torch.zeros(n, 4), generator=_gen(0))
