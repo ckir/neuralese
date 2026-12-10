@@ -1,0 +1,53 @@
+"""Checksum-pinned downloads into a local cache."""
+
+import os
+import urllib.request
+from pathlib import Path
+
+from neuralese.provenance import sha256_file
+
+_CHUNK = 1 << 20
+
+
+class FetchError(RuntimeError):
+    """A download failed or did not match its pinned checksum."""
+
+
+def cache_dir() -> Path:
+    """`$NEURALESE_CACHE` or `~/.cache/neuralese`, created if missing."""
+    override = os.environ.get("NEURALESE_CACHE")
+    path = Path(override) if override else Path.home() / ".cache" / "neuralese"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def fetch_pinned(
+    url: str, sha256: str, name: str, *, opener=urllib.request.urlopen
+) -> Path:
+    """Return the cached file `name`, downloading `url` first if it is absent or corrupt.
+
+    The download streams to `name + ".part"` and is renamed into place only when its
+    SHA-256 equals `sha256`. On a network error or mismatch the partial file is removed
+    and `FetchError` is raised.
+    """
+    target = cache_dir() / name
+    if target.is_file() and sha256_file(target) == sha256:
+        return target
+
+    part = target.with_name(name + ".part")
+    try:
+        try:
+            with opener(url) as response, open(part, "wb") as handle:
+                for chunk in iter(lambda: response.read(_CHUNK), b""):
+                    handle.write(chunk)
+        except OSError as error:
+            raise FetchError(f"download of {url} failed: {error}") from error
+        found = sha256_file(part)
+        if found != sha256:
+            raise FetchError(
+                f"checksum mismatch for {url}: expected {sha256}, found {found}"
+            )
+        part.replace(target)
+    finally:
+        part.unlink(missing_ok=True)
+    return target
