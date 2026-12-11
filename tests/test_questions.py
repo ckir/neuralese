@@ -13,6 +13,7 @@ from neuralese.thoughts.questions import (
     Question,
     fact_names,
     load_questions,
+    _aliases,
     make_pairs,
     sample,
 )
@@ -207,3 +208,7 @@ def test_sample_is_seeded_and_model_independent(sample_csv):
     assert sample(questions, 3, seed=1) == sample(list(reversed(questions)), 3, seed=1)
     everything = sample(questions, 1000, seed=1)
     assert sorted(q.uid for q in everything) == sorted(q.uid for q in questions)
+
+
+def test_blank_aliases_are_dropped():
+    assert _aliases("['', '  ', 'Paris']", "France", "1") == ("France", "Paris")

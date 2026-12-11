@@ -66,3 +66,16 @@ def test_out_of_range_and_both_given_raise(tiny_lm):
             resolve_position(tiny_lm, PROMPT, index=index)
     with pytest.raises(PositionError):
         resolve_position(tiny_lm, PROMPT, index=0, phrase="the author of Dune")
+
+
+def test_phrase_end_is_not_shifted_by_a_dotted_capital_i(tiny_lm):
+    prompt = "İstiklâl Marşı. The spouse of Barack Obama was born in"
+    i = phrase_end(tiny_lm, prompt, "The spouse of Barack Obama")
+    c = capture(tiny_lm, prompt)
+    assert c.offsets[i][1] == prompt.index("Obama") + len("Obama")
+
+
+def test_resolve_position_rejects_an_empty_prompt(tiny_lm):
+    # the tiny tokenizer adds no start token, so an empty prompt has no tokens at all
+    with pytest.raises(PositionError):
+        resolve_position(tiny_lm, "")

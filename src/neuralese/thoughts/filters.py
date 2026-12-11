@@ -49,6 +49,8 @@ def first_tokens(lm: LoadedModel, names: Iterable[str]) -> set[int]:
     """The first token id of each name, tokenised with a leading space and without one (no special tokens)."""
     ids: set[int] = set()
     for name in names:
+        if not name.strip():
+            continue
         for text in (f" {name}", name):
             encoded = lm.tokenizer(text, add_special_tokens=False).input_ids
             if encoded:

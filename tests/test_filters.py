@@ -625,3 +625,7 @@ def test_fact_shorter_than_three_characters_in_the_prompt_is_still_removed_with_
     for clean in (False, True):
         kept, funnel = filter_questions(tiny_lm, [q], clean_names=clean)
         assert kept == [] and funnel.steps[0] == ("fact_in_prompt", 1, [q.prompt])
+
+
+def test_first_tokens_ignores_blank_names(spaced_tokenizer_lm):
+    assert first_tokens(spaced_tokenizer_lm, ["France", "", "  "]) == first_tokens(spaced_tokenizer_lm, ["France"])

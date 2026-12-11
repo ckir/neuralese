@@ -1,5 +1,7 @@
 """Token positions: where in a tokenised prompt a hidden fact should be found."""
 
+import re
+
 from neuralese.thoughts.model import LoadedModel, _encode
 
 
@@ -9,13 +11,7 @@ class PositionError(ValueError):
 
 def _occurrences(prompt: str, phrase: str) -> list[int]:
     """Start of every occurrence of `phrase` in `prompt`, ignoring case; overlapping ones count."""
-    text, wanted = prompt.lower(), phrase.lower()
-    starts = []
-    at = text.find(wanted)
-    while at != -1:
-        starts.append(at)
-        at = text.find(wanted, at + 1)
-    return starts
+    return [m.start() for m in re.finditer("(?=" + re.escape(phrase) + ")", prompt, re.IGNORECASE)]
 
 
 def phrase_end(lm: LoadedModel, prompt: str, phrase: str) -> int:
@@ -49,6 +45,8 @@ def resolve_position(
     if phrase is not None:
         return phrase_end(lm, prompt, phrase)
     size = _encode(lm, prompt)[0].shape[1]
+    if size == 0:
+        raise PositionError("the prompt has no tokens")
     if index is None:
         return size - 1
     if not -size <= index < size:
