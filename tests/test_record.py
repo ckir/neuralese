@@ -421,7 +421,7 @@ def test_make_record_names_the_comparison_whose_translator_differs():
 
 
 def test_a_reference_comparison_may_have_its_own_translator_mean():
-    reference = replace(_comparison("ceiling", "reference", passed=False), translator=0.123)
+    reference = replace(_comparison("ceiling", "reference", passed=False), translator=0.123, other=0.223)
     assert _record(_passing() + [reference]).verdict is True
 
 
@@ -449,23 +449,23 @@ def test_make_record_rejects_fewer_than_one_item(n_items):
 
 
 def test_make_record_rejects_a_passed_that_does_not_match_its_margin():
-    lying = replace(_comparison("direct", "baseline", passed=True), margin=-0.1)
+    lying = replace(_comparison("direct", "baseline", passed=True), other=0.9, margin=-0.1)
     with pytest.raises(ValueError, match="comparison direct: passed does not match its margin"):
         _record([lying, _comparison("random", "control", passed=True)])
 
 
 def test_passed_is_re_derived_for_a_not_worse_rule():
     inside = replace(
-        _comparison("stage-0", "earlier-stage", passed=True, rule="not_worse"), margin=-0.01
+        _comparison("stage-0", "earlier-stage", passed=True, rule="not_worse"), other=0.81, margin=-0.01
     )
     assert _record(_passing() + [inside]).verdict is True
-    outside = replace(inside, margin=-0.03)
+    outside = replace(inside, other=0.83, margin=-0.03)
     with pytest.raises(ValueError, match="comparison stage-0: passed does not match its margin"):
         _record(_passing() + [outside])
 
 
 def test_a_reference_comparisons_passed_is_also_re_derived():
-    lying = replace(_comparison("ceiling", "reference", passed=False), margin=0.5)
+    lying = replace(_comparison("ceiling", "reference", passed=False), other=0.3, margin=0.5)
     with pytest.raises(ValueError, match="comparison ceiling: passed does not match its margin"):
         _record(_passing() + [lying])
 
@@ -480,7 +480,7 @@ def test_render_and_to_json_refuse_a_headline_that_differs_from_a_comparison():
 
 
 def test_render_and_to_json_refuse_a_passed_that_does_not_match_its_margin():
-    rec = _with_comparison(_record(_passing()), 0, margin=-0.1)
+    rec = _with_comparison(_record(_passing()), 0, other=0.9, margin=-0.1)
     with pytest.raises(ValueError, match="comparison direct: passed does not match its margin"):
         render(rec)
     with pytest.raises(ValueError, match="comparison direct: passed does not match its margin"):
@@ -493,3 +493,15 @@ def test_render_and_to_json_refuse_no_items():
         render(rec)
     with pytest.raises(ValueError, match="n_items"):
         to_json(rec)
+
+
+def test_record_rejects_a_margin_that_is_not_the_difference():
+    wrong = replace(_comparison("direct", "baseline", passed=True), margin=0.25)
+    with pytest.raises(ValueError, match="comparison direct: margin 0.25 is not translator - other"):
+        _record([wrong, _comparison("random", "control", passed=True)])
+
+
+def test_record_rejects_an_unknown_rule():
+    odd = _comparison("direct", "baseline", passed=True, rule="beat")
+    with pytest.raises(ValueError, match="comparison direct: unknown rule 'beat'"):
+        _record([odd, _comparison("random", "control", passed=True)])

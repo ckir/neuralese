@@ -277,3 +277,14 @@ def test_failed_first_write_leaves_nothing_behind(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         write_record(artifact, _record())
     assert [entry.name for entry in tmp_path.iterdir()] == ["listener.pt"]
+
+
+def test_check_record_reports_inputs_that_are_not_an_object(tmp_path):
+    artifact = _artifact(tmp_path)
+    record = _record()
+    path = write_record(artifact, record)
+    data = json.loads(path.read_text())
+    data["inputs"] = None
+    path.write_text(json.dumps(data))
+    with pytest.raises(RecordError, match="inputs is not a JSON object"):
+        check_record(artifact, record, remedy="x")

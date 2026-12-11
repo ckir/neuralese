@@ -21,8 +21,8 @@ def unrelated(vectors: torch.Tensor, *, generator: torch.Generator) -> torch.Ten
     n = vectors.shape[0]
     if n < 2:
         raise ValueError(f"need at least two rows to reorder them, got {n}")
-    identity = torch.arange(n)
+    identity = torch.arange(n, device=generator.device)
     while True:
-        order = torch.randperm(n, generator=generator)
+        order = torch.randperm(n, generator=generator, device=generator.device)
         if not (order == identity).any():
             return vectors[order.to(vectors.device)]

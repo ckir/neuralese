@@ -71,3 +71,13 @@ def test_unrelated_uses_the_generator():
 def test_unrelated_needs_two(n):
     with pytest.raises(ValueError):
         unrelated(torch.zeros(n, 4), generator=_gen(0))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_unrelated_with_a_cuda_generator():
+    generator = torch.Generator(device="cuda").manual_seed(0)
+    rows = torch.arange(10, device="cuda").unsqueeze(1).float()
+    out = unrelated(rows, generator=generator)
+    assert out.device == rows.device
+    assert sorted(out[:, 0].tolist()) == list(range(10))
+    assert not (out[:, 0] == rows[:, 0]).any()

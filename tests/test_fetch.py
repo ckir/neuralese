@@ -59,7 +59,7 @@ def test_downloads_and_verifies(tmp_path):
     path = fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=good_opener)
     assert path == tmp_path / "model.bin"
     assert path.read_bytes() == PAYLOAD
-    assert not (tmp_path / "model.bin.part").exists()
+    assert not list(tmp_path.glob("model.bin.*.part"))
 
 
 def test_mismatch_raises_and_leaves_nothing(tmp_path):
@@ -142,3 +142,17 @@ def test_default_opener_times_out_after_sixty_seconds():
     assert default.func is urllib.request.urlopen
     assert default.args == ()
     assert default.keywords == {"timeout": 60}
+
+
+def test_download_part_file_is_unique(tmp_path):
+    seen = []
+
+    class Recording(io.BytesIO):
+        def read(self, size=-1):
+            seen.extend(p.name for p in tmp_path.glob("*.part"))
+            return super().read(size)
+
+    fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=lambda url: Recording(PAYLOAD))
+    assert seen
+    for name in seen:
+        assert name.startswith("model.bin.") and name.endswith(".part") and name != "model.bin.part"

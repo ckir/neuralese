@@ -69,6 +69,10 @@ def _check_headline(n_items: int, translator: float, comparisons: tuple[Comparis
                 f"comparison {comparison.name}: its translator mean {comparison.translator!r} "
                 f"does not match the record's translator {translator!r}"
             )
+        if comparison.rule not in ("beats", "not_worse"):
+            raise ValueError(f"comparison {comparison.name}: unknown rule {comparison.rule!r}")
+        if not math.isclose(comparison.margin, comparison.translator - comparison.other, rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError(f"comparison {comparison.name}: margin {comparison.margin!r} is not translator - other")
         if comparison.passed != _derived_passed(comparison):
             raise ValueError(f"comparison {comparison.name}: passed does not match its margin")
 

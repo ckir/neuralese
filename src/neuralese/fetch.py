@@ -3,6 +3,7 @@
 import functools
 import http.client
 import os
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -28,7 +29,8 @@ def cache_dir() -> Path:
 def fetch_pinned(url: str, sha256: str, name: str, *, opener=_DEFAULT_OPENER) -> Path:
     """Return the cached file `name`, downloading `url` first if it is absent or corrupt.
 
-    The download streams to `name + ".part"` and is renamed into place only when its
+    The download streams to a new `name + ".*.part"` file in the cache folder (so parallel processes do not
+    share one) and is renamed into place only when its
     SHA-256 equals `sha256`. On a network error, a timeout or a mismatch the partial file
     is removed and `FetchError` is raised.
     """
@@ -36,10 +38,11 @@ def fetch_pinned(url: str, sha256: str, name: str, *, opener=_DEFAULT_OPENER) ->
     if target.is_file() and sha256_file(target) == sha256:
         return target
 
-    part = target.with_name(name + ".part")
+    descriptor, part_name = tempfile.mkstemp(dir=target.parent, prefix=name + ".", suffix=".part")
+    part = Path(part_name)
     try:
         try:
-            with opener(url) as response, open(part, "wb") as handle:
+            with os.fdopen(descriptor, "wb") as handle, opener(url) as response:
                 for chunk in iter(lambda: response.read(_CHUNK), b""):
                     handle.write(chunk)
         except (OSError, http.client.HTTPException) as error:

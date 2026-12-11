@@ -59,6 +59,8 @@ def _read_record(path: Path) -> StoredRecord:
         raise ValueError(f"unknown keys {sorted(data.keys() - names)}")
     if names - data.keys():
         raise ValueError(f"missing keys {sorted(names - data.keys())}")
+    if not isinstance(data["inputs"], dict):
+        raise ValueError("inputs is not a JSON object")
     return StoredRecord(**data)
 
 
