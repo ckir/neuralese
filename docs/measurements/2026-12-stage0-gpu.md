@@ -1,6 +1,6 @@
 # Stage 0 count with worked examples, on a rented GPU (2026-12-11)
 
-Status: **after the leak fixes, Qwen 2.5 1.5B passes the owner's training and development bar (788 survivors, 324 outside the two largest categories; bar 400 and 160) and is the selected model. The two named categories are `person-birthcity-cntry` and `univ-hqcity-cntry`.** The test questions had not been touched when this was recorded. The first results below, at code version f7ac085, are kept for the record.
+Status: **stage 0 is complete. Qwen 2.5 1.5B (float32) passes the owner's bar on training and development (788 survivors, 324 outside the two named categories; bar 400 and 160) and on test (174 survivors, 88 outside them; bar 100 and 40).** It is pinned as `THOUGHTS_MODEL`. The two named categories are `person-birthcity-cntry` and `univ-hqcity-cntry`. The first results below, at code version f7ac085, are kept for the record.
 
 ## Why this run
 
@@ -65,7 +65,20 @@ Rerun on all 36,302 training and development questions, float32, `--examples 3`,
 - Qwen question funnel: `no_examples` 344, `fact_in_prompt` 44, `answer_in_prompt` 215, `position` 61, `two_step_wrong` 29,635, `step1_wrong` 4,599, `step2_wrong` 192. Pair funnel: `common_first_word` 6, `same_fact_token` 49, `same_answer_token` 111.
 - Raw results: `stage0-gpu/leaks-fixed/count-{qwen,pythia}-36302.json`.
 
+## The test questions, filtered once (code version 57673f5)
+
+Run once on the 9,293 test questions, after the two categories above were committed (c5b556a): `stage0 count --final-test --model qwen --format float32 --device cuda --examples 3` (`box-run-test.sh`). Code version 57673f5 differs from 68cb053 only in documentation. Examples come from training questions only.
+
+| Kept after question filters | Surviving pairs | Survivors | In `person-birthcity-cntry` / `univ-hqcity-cntry` | Outside them |
+|---|---|---|---|---|
+| 296 | 87 | **174** | 36 / 50 | **88** |
+
+- **The test bar (owner ruling 2026-12-11): at least 100 survivors, at least 40 outside the two named categories.** Both are met. Nothing was chosen from this result.
+- 24 categories (14 with at least 4 survivors), 15 first-step relations. Held-out detector relations: `univ-hqcity` 50, `person-spouse` 16, `song-singer` 0.
+- Question funnel: `no_examples` 115, `fact_in_prompt` 7, `answer_in_prompt` 54, `position` 18, `two_step_wrong` 7,568, `step1_wrong` 1,162, `step2_wrong` 73. Pair funnel: `common_first_word` 1, `same_fact_token` 26, `same_answer_token` 21.
+- The result records every prediction (9,099 questions reached the model), the 87 pairs, and the per-category, per-relation and held-out breakdowns: `stage0-gpu/final-test/final-test-qwen.json`.
+
 ## Not done
 
-- `THOUGHTS_MODEL`, `THOUGHTS_FORMAT` and `DEV_MODEL` are not pinned.
-- The test questions have not been filtered (plan Task 14: `stage0 count --final-test --examples 3`, run once; owner's test bar: at least 100 survivors, at least 40 outside the two named categories).
+- The stage 3 run size (plan Task 13 Step 9) was worked out from the CPU timings in `2026-12-stage0.md`; on a GPU it needs measuring again when stage 3 is planned.
+- `song-singer`, one of the three relations held out from detector fitting, has no survivors in any split, so stage 3's detector test rests on `univ-hqcity` and `person-spouse`.

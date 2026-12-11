@@ -10,3 +10,11 @@ def test_pins_are_exact():
         "qwen": ("Qwen/Qwen2.5-1.5B", "8faed761d45a263340a0528343f099c05c9a4323"),
         "pythia": ("EleutherAI/pythia-410m", "9879c9b5f8bea9051dcb0e68dff21493d67e9d4f"),
     }
+
+
+def test_stage0_choice_is_pinned():
+    assert pins.THOUGHTS_MODEL == "qwen"
+    assert pins.THOUGHTS_MODEL in pins.MODELS
+    assert pins.THOUGHTS_FORMAT == "float32"
+    assert pins.DEV_MODEL == "pythia"
+    assert pins.CONCENTRATED_CATEGORIES == ("person-birthcity-cntry", "univ-hqcity-cntry")

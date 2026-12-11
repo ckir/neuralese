@@ -17,3 +17,12 @@ MODELS: dict[str, tuple[str, str]] = {
     "qwen": ("Qwen/Qwen2.5-1.5B", "8faed761d45a263340a0528343f099c05c9a4323"),
     "pythia": ("EleutherAI/pythia-410m", "9879c9b5f8bea9051dcb0e68dff21493d67e9d4f"),
 }
+
+# Stage 0's choice (docs/measurements/2026-12-stage0-gpu.md): the model the thoughts half translates,
+# its number format, and the small model used for quick development runs.
+THOUGHTS_MODEL = "qwen"
+THOUGHTS_FORMAT = "float32"
+DEV_MODEL = "pythia"
+# The two largest categories of the training and development survivors, named before the test
+# questions were read. Stage 3's headline must pass with and without them (owner ruling 2026-12-11).
+CONCENTRATED_CATEGORIES = ("person-birthcity-cntry", "univ-hqcity-cntry")
