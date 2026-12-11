@@ -25,13 +25,22 @@ def _git(cwd: Path | None, *args: str) -> str | None:
 
 
 def code_version(cwd: Path | None = None) -> str:
-    """Short commit of the code, with `-dirty` appended if the tree has uncommitted changes.
+    """Short commit of the code, with `-dirty` appended if the code has uncommitted changes.
 
-    Returns "unknown" when `cwd` is not in a git repository or git fails.
+    `cwd` defaults to the package's own location, so the answer describes this project's
+    repository whatever the caller's working directory. Only `src/`, `pyproject.toml` and
+    `uv.lock` count towards `-dirty`; unrelated untracked files do not. Returns "unknown"
+    when the location is not in a git repository or git fails.
     """
-    commit = _git(cwd, "rev-parse", "--short", "HEAD")
-    status = _git(cwd, "status", "--porcelain")
-    if commit is None or status is None:
+    where = cwd if cwd is not None else Path(__file__).resolve().parent
+    commit = _git(where, "rev-parse", "--short", "HEAD")
+    top = _git(where, "rev-parse", "--show-toplevel")
+    if commit is None or top is None:
+        return "unknown"
+    status = _git(
+        Path(top.strip()), "status", "--porcelain", "--", "src", "pyproject.toml", "uv.lock"
+    )
+    if status is None:
         return "unknown"
     commit = commit.strip()
     return f"{commit}-dirty" if status.strip() else commit
