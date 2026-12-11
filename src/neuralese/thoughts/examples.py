@@ -33,10 +33,11 @@ def _shares_with(q: Question, e: Question) -> bool:
     Answers are compared with answers and facts with facts, by first word: that of `q`'s answer and of
     each clean name (`clean_names_of`) of its answer aliases against that of `e`'s answer, that of `q`'s
     fact and of each clean name of the fact (`fact_names`) against that of `e`'s fact. It also shares when the
-    answer, the fact, a clean name of the answer aliases or of the fact occurs as a whole word (`names_in_text`)
-    in any text an example line can show: `e`'s prompt, first-step prompt, second-step prompt, answer or fact.
+    answer, the fact or a clean name of the answer aliases occurs as a whole word (`names_in_text`) in any text
+    an example line can show: `e`'s prompt, first-step prompt, second-step prompt, answer or fact. The fact's
+    last word alone does not count here (many unrelated facts end with "Studios"); the first-word rules above still apply.
     """
-    names = [q.answer, q.fact, *clean_names_of(q.answer_aliases), *clean_names_of(fact_names(q))]
+    names = [q.answer, q.fact, *clean_names_of(q.answer_aliases)]
     text = "\n".join((e.prompt, e.step1_prompt, e.step2_prompt, e.answer, e.fact))
     return (
         q.uid == e.uid
@@ -60,7 +61,8 @@ def category_examples(pool: list[Question], *, shots: int = 3) -> dict[str, tupl
     rarest answers and facts come first, and walked in that order: a question is taken when its middle
     fact id, answer, first word of answer and first word of fact all differ from those of every question
     taken before it, until `shots` are taken. A category with fewer than `shots` takeable questions is
-    not in the result. The result does not depend on the order of `pool`.
+    not in the result. A question with "://" in any of its prompts, answer, fact or answer aliases (a Wikidata
+    blank-node URI) is never taken. The result does not depend on the order of `pool`.
     """
     _check_shots(shots)
     freq: dict[tuple[str, str], int] = {}
@@ -80,6 +82,8 @@ def category_examples(pool: list[Question], *, shots: int = 3) -> dict[str, tupl
         )
         taken: list[Question] = []
         for q in candidates:
+            if any("://" in text for text in (q.prompt, q.step1_prompt, q.step2_prompt, q.answer, q.fact, *q.answer_aliases)):
+                continue  # a Wikidata blank-node URI is no example
             clashes = any(_shares_with(q, e) for e in taken)
             if not clashes:
                 taken.append(q)

@@ -295,3 +295,18 @@ def test_example_whose_step1_prompt_names_the_question_fact_is_not_used():
 
 def test_unrelated_example_is_still_used():
     assert _shares_with(make(1, answer="Athens", fact="Barack Obama"), make(2)) is False
+
+
+def test_example_sharing_only_the_fact_last_word_is_still_used():
+    q = make(1, fact="Mojang Studios")
+    e = make(2, fact="Cyberframe Studios")
+    assert _shares_with(q, e) is False
+
+
+def test_question_with_a_uri_is_never_an_example():
+    uri = "http://www.wikidata.org/.well-known/genid/abc"
+    blank_node = dataclasses.replace(make(0), answer=uri, answer_aliases=(uri,))
+    pool = [blank_node, make(1), make(2), make(3)]
+    assert uids_of(category_examples(pool, shots=2)) == {"books": [1, 2]}
+    in_prompt = dataclasses.replace(make(0), step2_prompt="see http://x.example/y")
+    assert uids_of(category_examples([in_prompt, make(1), make(2), make(3)], shots=2)) == {"books": [1, 2]}

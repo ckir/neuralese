@@ -51,7 +51,7 @@ def _aliases(raw: str, answer: str, uid: str) -> tuple[str, ...]:
     except (ValueError, SyntaxError, MemoryError, RecursionError) as reason:
         raise ValueError(f"uid {uid}: the aliases {raw[:60]!r} are not a Python literal: {reason}") from reason
     # the answer first, then the rest in file order, each once
-    return tuple(dict.fromkeys([answer, *(a for a in _flatten(parsed, uid) if a.strip())]))
+    return tuple(dict.fromkeys([answer, *(a.strip() for a in _flatten(parsed, uid) if a.strip())]))
 
 
 def _required(row: dict[str, str], column: str, uid: str) -> str:

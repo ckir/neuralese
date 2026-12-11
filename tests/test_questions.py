@@ -212,3 +212,8 @@ def test_sample_is_seeded_and_model_independent(sample_csv):
 
 def test_blank_aliases_are_dropped():
     assert _aliases("['', '  ', 'Paris']", "France", "1") == ("France", "Paris")
+
+
+def test_aliases_are_stripped():
+    assert _aliases("['France', ' France ']", "France", "1") == ("France",)
+    assert _aliases("[' Paris ', '  ']", "France", "1") == ("France", "Paris")
