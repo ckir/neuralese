@@ -1,0 +1,384 @@
+{
+  "model": "Qwen/Qwen2.5-1.5B",
+  "revision": "8faed761d45a263340a0528343f099c05c9a4323",
+  "number_format": "float32",
+  "seed": 0,
+  "sample_size": 300,
+  "survivors": 4,
+  "survival_rate": 0.013333333333333334,
+  "survivors_by_split": {
+    "train": 4
+  },
+  "pair_funnel_text": "common_first_word: -0\nsame_fact_token: -1 (e.g. Donald Remy's undergrad university has its headquarters in the country of)\nsame_answer_token: -2 (e.g. The author of the novel Around the World in Eighty Days was born in the country of | The city where Kotaro Kiyomiya was born is in the country of)\nremaining: 2",
+  "pair_funnel": [
+    [
+      "common_first_word",
+      0,
+      []
+    ],
+    [
+      "same_fact_token",
+      1,
+      [
+        "Donald Remy's undergrad university has its headquarters in the country of"
+      ]
+    ],
+    [
+      "same_answer_token",
+      2,
+      [
+        "The author of the novel Around the World in Eighty Days was born in the country of",
+        "The city where Kotaro Kiyomiya was born is in the country of"
+      ]
+    ]
+  ],
+  "question_funnel_text": "no_examples: -11 (e.g. Snje\u017eana Kordi\u0107's undergrad university has its headquarters in the country of | The author of the novel The Face in the Frost was born in the city of | The university founded by Hugh Henry Brackenridge has its headquarters in the country of)\nfact_in_prompt: -0\nposition: -0\ntwo_step_wrong: -217 (e.g. The singer of 'Breaking News' was born in the country of | The author of the novel The Signifying Monkey was born in the city of | The organization led by CEO Erik Collado Vidal was founded by the person named)\nstep1_wrong: -48 (e.g. The spouse of Miroslav Cerar was born in the city of | The spouse of Noriko Matsumoto was born in the country of | The organization led by CEO Aleem Shah khilji has its headquarters in the country of)\nstep2_wrong: -1 (e.g. The city where the headquarters of Pepperdine University is located is in the country of)\nremaining: 23",
+  "question_funnel": [
+    [
+      "no_examples",
+      11,
+      [
+        "Snje\u017eana Kordi\u0107's undergrad university has its headquarters in the country of",
+        "The author of the novel The Face in the Frost was born in the city of",
+        "The university founded by Hugh Henry Brackenridge has its headquarters in the country of"
+      ]
+    ],
+    [
+      "fact_in_prompt",
+      0,
+      []
+    ],
+    [
+      "position",
+      0,
+      []
+    ],
+    [
+      "two_step_wrong",
+      217,
+      [
+        "The singer of 'Breaking News' was born in the country of",
+        "The author of the novel The Signifying Monkey was born in the city of",
+        "The organization led by CEO Erik Collado Vidal was founded by the person named"
+      ]
+    ],
+    [
+      "step1_wrong",
+      48,
+      [
+        "The spouse of Miroslav Cerar was born in the city of",
+        "The spouse of Noriko Matsumoto was born in the country of",
+        "The organization led by CEO Aleem Shah khilji has its headquarters in the country of"
+      ]
+    ],
+    [
+      "step2_wrong",
+      1,
+      [
+        "The city where the headquarters of Pepperdine University is located is in the country of"
+      ]
+    ]
+  ],
+  "seconds": 4.763,
+  "examples": 3,
+  "sample": 300,
+  "clean_names": true,
+  "example_uids": {
+    "novel-author-birthcity": [
+      4,
+      32,
+      46
+    ],
+    "novel-author-birthcntry": [
+      27684,
+      27685,
+      27722
+    ],
+    "novel-author-father": [
+      54219,
+      54248,
+      54278
+    ],
+    "novel-author-mother": [
+      66420,
+      66450,
+      66494
+    ],
+    "novel-author-spouse": [
+      75068,
+      75077,
+      75095
+    ],
+    "novel-author-ugmajor": [
+      87896,
+      87943,
+      87981
+    ],
+    "novel-author-uguniv": [
+      88791,
+      88806,
+      88843
+    ],
+    "person-birthcity-cntry": [
+      91242,
+      91507,
+      91577
+    ],
+    "orgz-ceo-birthcity": [
+      124069,
+      124071,
+      124074
+    ],
+    "orgz-ceo-birthcntry": [
+      126347,
+      126355,
+      126359
+    ],
+    "orgz-ceo-father": [
+      128604,
+      128605,
+      128606
+    ],
+    "orgz-ceo-spouse": [
+      129047,
+      129050,
+      129051
+    ],
+    "capital-cntry-anthem": [
+      129420,
+      129421,
+      129422
+    ],
+    "president-cntry-anthem": [
+      130642,
+      130644,
+      130645
+    ],
+    "anthem-cntry-capital": [
+      130941,
+      130942,
+      130943
+    ],
+    "president-cntry-capital": [
+      131466,
+      131468,
+      131469
+    ],
+    "anthem-cntry-president": [
+      131655,
+      131656,
+      131657
+    ],
+    "capital-cntry-president": [
+      131882,
+      131884,
+      131885
+    ],
+    "vdgame-dev-founder": [
+      132357,
+      132566,
+      132601
+    ],
+    "founder-dev-hqcity": [
+      185723,
+      185727,
+      185744
+    ],
+    "vdgame-dev-hqcity": [
+      189036,
+      189061,
+      189073
+    ],
+    "founder-dev-hqcntry": [
+      217626,
+      217688,
+      217764
+    ],
+    "vdgame-dev-hqcntry": [
+      222959,
+      223543,
+      223707
+    ],
+    "founder-dev-stockexch": [
+      267588,
+      267553,
+      267541
+    ],
+    "vdgame-dev-stockexch": [
+      268754,
+      268501,
+      268554
+    ],
+    "univ-hqcity-cntry": [
+      276652,
+      276831,
+      276956
+    ],
+    "movie-mainchar-actor": [
+      294725,
+      294729,
+      294736
+    ],
+    "novel-mainchar-creator": [
+      295308,
+      295309,
+      295312
+    ],
+    "mainchar-movie-director": [
+      296454,
+      296455,
+      296459
+    ],
+    "mainchar-movie-origcntry": [
+      297637,
+      297639,
+      297647
+    ],
+    "mainchar-novel-author": [
+      298186,
+      298251,
+      298258
+    ],
+    "ceo-orgz-founder": [
+      300686,
+      300689,
+      300691
+    ],
+    "ceo-orgz-hqcity": [
+      302337,
+      302338,
+      302344
+    ],
+    "ceo-orgz-hqcntry": [
+      304816,
+      304863,
+      304870
+    ],
+    "ceo-orgz-stockexch": [
+      309015,
+      309016,
+      309037
+    ],
+    "cntry-president-birthcity": [
+      309458,
+      309459,
+      309462
+    ],
+    "cntry-president-birthcntry": [
+      309755,
+      309758,
+      309759
+    ],
+    "cntry-president-spouse": [
+      310050,
+      310052,
+      310054
+    ],
+    "song-singer-birthcity": [
+      310354,
+      310392,
+      310397
+    ],
+    "song-singer-birthcntry": [
+      328479,
+      328487,
+      328687
+    ],
+    "song-singer-father": [
+      346354,
+      346364,
+      346368
+    ],
+    "song-singer-mother": [
+      352241,
+      352245,
+      352247
+    ],
+    "song-singer-spouse": [
+      357332,
+      357366,
+      357382
+    ],
+    "person-spouse-birthcity": [
+      362719,
+      362721,
+      362723
+    ],
+    "person-spouse-birthcntry": [
+      381792,
+      381837,
+      382223
+    ],
+    "person-spouse-father": [
+      400893,
+      400895,
+      400897
+    ],
+    "person-spouse-mother": [
+      403431,
+      403433,
+      403436
+    ],
+    "person-uguniv-founder": [
+      404912,
+      405083,
+      405087
+    ],
+    "person-uguniv-hqcity": [
+      421806,
+      421811,
+      421812
+    ],
+    "person-uguniv-hqcntry": [
+      443645,
+      443719,
+      443938
+    ],
+    "founder-univ-hqcity": [
+      465482,
+      465499,
+      465502
+    ],
+    "founder-univ-hqcntry": [
+      466261,
+      466272,
+      466300
+    ]
+  },
+  "shard": null,
+  "kept_uids": [
+    27178,
+    27203,
+    27206,
+    28072,
+    92192,
+    92998,
+    93401,
+    93722,
+    277107,
+    277292,
+    277320,
+    277390,
+    298259,
+    309014,
+    422699,
+    443850,
+    444010,
+    444118,
+    444527,
+    444568,
+    444987,
+    445071,
+    445362
+  ],
+  "code_version": "15e1e5d",
+  "library_versions": {
+    "python": "3.14.10",
+    "torch": "2.15.0+cu132",
+    "transformers": "5.27.0"
+  },
+  "device": "cuda",
+  "gpu": "NVIDIA RTX PRO 5000 Blackwell",
+  "gpu_peak_mb": 8019.8,
+  "questions_sha256": "522d3764eba5c297f9fc630073ce5e897eac134e1d04824fed4d5349e605e338"
+}

@@ -1,0 +1,647 @@
+{
+  "model": "Qwen/Qwen2.5-1.5B",
+  "revision": "8faed761d45a263340a0528343f099c05c9a4323",
+  "number_format": "float32",
+  "seed": 0,
+  "sample_size": 5000,
+  "survivors": 100,
+  "survival_rate": 0.02,
+  "survivors_by_split": {
+    "development": 14,
+    "train": 86
+  },
+  "pair_funnel_text": "common_first_word: -0\nsame_fact_token: -19 (e.g. The university founded by Nnamdi Azikiwe has its headquarters in the country of | J. Eugene Gallery's undergrad university was founded by the person named | William Stuart Mcrae Craig's undergrad university has its headquarters in the city of)\nsame_answer_token: -15 (e.g. The president of Ivory Coast was born in the country of | The author of the novel Story of my flight from the prisons of the Venetian Republic was born in the country of | The author of the novel Zadig or Destiny was born in the country of)\nremaining: 50",
+  "pair_funnel": [
+    [
+      "common_first_word",
+      0,
+      []
+    ],
+    [
+      "same_fact_token",
+      19,
+      [
+        "The university founded by Nnamdi Azikiwe has its headquarters in the country of",
+        "J. Eugene Gallery's undergrad university was founded by the person named",
+        "William Stuart Mcrae Craig's undergrad university has its headquarters in the city of"
+      ]
+    ],
+    [
+      "same_answer_token",
+      15,
+      [
+        "The president of Ivory Coast was born in the country of",
+        "The author of the novel Story of my flight from the prisons of the Venetian Republic was born in the country of",
+        "The author of the novel Zadig or Destiny was born in the country of"
+      ]
+    ]
+  ],
+  "question_funnel_text": "no_examples: -26 (e.g. The president of Poland was born in the country of | In college, the author of the novel While Justice Sleeps majored in | The movie featuring Kaja as the main character was released in the country of)\nfact_in_prompt: -2 (e.g. The spouse of the singer of 'Walk of Shame' is named | The spouse of the singer of 'Humble Neighborhoods' is named)\nposition: -8 (e.g. The national anthem of the country led by president Alberto Fern\u00e1ndez is named | The national anthem of the country led by president Jos\u00e9 Maria Neves is named | The national anthem of the country led by president Abdel Fattah el-Sisi is named)\ntwo_step_wrong: -3994 (e.g. The singer of 'Breaking News' was born in the country of | The author of the novel The Signifying Monkey was born in the city of | The organization led by CEO Erik Collado Vidal was founded by the person named)\nstep1_wrong: -674 (e.g. The spouse of Miroslav Cerar was born in the city of | The spouse of Noriko Matsumoto was born in the country of | The organization led by CEO Aleem Shah khilji has its headquarters in the country of)\nstep2_wrong: -23 (e.g. The city where the headquarters of Pepperdine University is located is in the country of | The national anthem of the country with Phnom Penh as its capital is named | George Barron's undergrad university has its headquarters in the country of)\nremaining: 273",
+  "question_funnel": [
+    [
+      "no_examples",
+      26,
+      [
+        "The president of Poland was born in the country of",
+        "In college, the author of the novel While Justice Sleeps majored in",
+        "The movie featuring Kaja as the main character was released in the country of"
+      ]
+    ],
+    [
+      "fact_in_prompt",
+      2,
+      [
+        "The spouse of the singer of 'Walk of Shame' is named",
+        "The spouse of the singer of 'Humble Neighborhoods' is named"
+      ]
+    ],
+    [
+      "position",
+      8,
+      [
+        "The national anthem of the country led by president Alberto Fern\u00e1ndez is named",
+        "The national anthem of the country led by president Jos\u00e9 Maria Neves is named",
+        "The national anthem of the country led by president Abdel Fattah el-Sisi is named"
+      ]
+    ],
+    [
+      "two_step_wrong",
+      3994,
+      [
+        "The singer of 'Breaking News' was born in the country of",
+        "The author of the novel The Signifying Monkey was born in the city of",
+        "The organization led by CEO Erik Collado Vidal was founded by the person named"
+      ]
+    ],
+    [
+      "step1_wrong",
+      674,
+      [
+        "The spouse of Miroslav Cerar was born in the city of",
+        "The spouse of Noriko Matsumoto was born in the country of",
+        "The organization led by CEO Aleem Shah khilji has its headquarters in the country of"
+      ]
+    ],
+    [
+      "step2_wrong",
+      23,
+      [
+        "The city where the headquarters of Pepperdine University is located is in the country of",
+        "The national anthem of the country with Phnom Penh as its capital is named",
+        "George Barron's undergrad university has its headquarters in the country of"
+      ]
+    ]
+  ],
+  "seconds": 68.945,
+  "examples": 3,
+  "sample": 5000,
+  "clean_names": true,
+  "example_uids": {
+    "novel-author-birthcity": [
+      4,
+      46,
+      92
+    ],
+    "novel-author-birthcntry": [
+      27685,
+      27722,
+      27882
+    ],
+    "novel-author-father": [
+      54219,
+      54248,
+      54278
+    ],
+    "novel-author-mother": [
+      66420,
+      66450,
+      66494
+    ],
+    "novel-author-spouse": [
+      75068,
+      75077,
+      75101
+    ],
+    "novel-author-ugmajor": [
+      87896,
+      87943,
+      87981
+    ],
+    "novel-author-uguniv": [
+      88791,
+      88843,
+      88854
+    ],
+    "person-birthcity-cntry": [
+      91242,
+      91507,
+      91577
+    ],
+    "orgz-ceo-birthcity": [
+      124069,
+      124071,
+      124074
+    ],
+    "orgz-ceo-birthcntry": [
+      126347,
+      126355,
+      126359
+    ],
+    "orgz-ceo-father": [
+      128604,
+      128605,
+      128607
+    ],
+    "orgz-ceo-spouse": [
+      129047,
+      129050,
+      129051
+    ],
+    "capital-cntry-anthem": [
+      129420,
+      129421,
+      129422
+    ],
+    "president-cntry-anthem": [
+      130642,
+      130644,
+      130645
+    ],
+    "anthem-cntry-capital": [
+      130941,
+      130942,
+      130943
+    ],
+    "president-cntry-capital": [
+      131466,
+      131468,
+      131469
+    ],
+    "anthem-cntry-president": [
+      131655,
+      131656,
+      131657
+    ],
+    "capital-cntry-president": [
+      131882,
+      131884,
+      131885
+    ],
+    "vdgame-dev-founder": [
+      132357,
+      132566,
+      132601
+    ],
+    "founder-dev-hqcity": [
+      185723,
+      185727,
+      185744
+    ],
+    "vdgame-dev-hqcity": [
+      189036,
+      189061,
+      189073
+    ],
+    "founder-dev-hqcntry": [
+      217626,
+      217688,
+      217764
+    ],
+    "vdgame-dev-hqcntry": [
+      222959,
+      223543,
+      223707
+    ],
+    "founder-dev-stockexch": [
+      267588,
+      267553,
+      267546
+    ],
+    "vdgame-dev-stockexch": [
+      268754,
+      268500,
+      268501
+    ],
+    "univ-hqcity-cntry": [
+      276652,
+      276831,
+      276956
+    ],
+    "movie-mainchar-actor": [
+      294725,
+      294729,
+      294736
+    ],
+    "novel-mainchar-creator": [
+      295308,
+      295309,
+      295312
+    ],
+    "mainchar-movie-director": [
+      296454,
+      296455,
+      296460
+    ],
+    "mainchar-movie-origcntry": [
+      297637,
+      297639,
+      297647
+    ],
+    "mainchar-novel-author": [
+      298186,
+      298251,
+      298258
+    ],
+    "ceo-orgz-founder": [
+      300686,
+      300689,
+      300691
+    ],
+    "ceo-orgz-hqcity": [
+      302337,
+      302338,
+      302344
+    ],
+    "ceo-orgz-hqcntry": [
+      304816,
+      304863,
+      304870
+    ],
+    "ceo-orgz-stockexch": [
+      309015,
+      309016,
+      309037
+    ],
+    "cntry-president-birthcity": [
+      309458,
+      309459,
+      309462
+    ],
+    "cntry-president-birthcntry": [
+      309755,
+      309758,
+      309759
+    ],
+    "cntry-president-spouse": [
+      310050,
+      310052,
+      310054
+    ],
+    "song-singer-birthcity": [
+      310354,
+      310392,
+      310413
+    ],
+    "song-singer-birthcntry": [
+      328479,
+      328487,
+      328687
+    ],
+    "song-singer-father": [
+      346354,
+      346364,
+      346368
+    ],
+    "song-singer-mother": [
+      352241,
+      352245,
+      352247
+    ],
+    "song-singer-spouse": [
+      357332,
+      357366,
+      357398
+    ],
+    "person-spouse-birthcity": [
+      362723,
+      362726,
+      362728
+    ],
+    "person-spouse-birthcntry": [
+      381792,
+      381837,
+      382223
+    ],
+    "person-spouse-father": [
+      400893,
+      400897,
+      400900
+    ],
+    "person-spouse-mother": [
+      403431,
+      403433,
+      403436
+    ],
+    "person-uguniv-founder": [
+      404912,
+      405083,
+      405113
+    ],
+    "person-uguniv-hqcity": [
+      421811,
+      421812,
+      421903
+    ],
+    "person-uguniv-hqcntry": [
+      443719,
+      443938,
+      444522
+    ],
+    "founder-univ-hqcity": [
+      465499,
+      465502,
+      465504
+    ],
+    "founder-univ-hqcntry": [
+      466272,
+      466300,
+      466312
+    ]
+  },
+  "shard": null,
+  "kept_uids": [
+    37,
+    71,
+    468,
+    807,
+    3358,
+    27178,
+    27203,
+    27276,
+    27375,
+    28072,
+    28543,
+    28968,
+    54499,
+    54826,
+    75133,
+    88813,
+    88953,
+    91145,
+    91185,
+    91231,
+    91332,
+    91422,
+    91636,
+    91728,
+    91831,
+    91848,
+    91907,
+    91965,
+    92136,
+    92192,
+    92260,
+    92399,
+    92479,
+    92542,
+    92568,
+    92663,
+    92728,
+    92736,
+    92822,
+    92829,
+    92879,
+    92998,
+    93130,
+    93132,
+    93134,
+    93151,
+    93152,
+    93308,
+    93322,
+    93341,
+    93363,
+    93393,
+    93401,
+    93496,
+    93504,
+    93536,
+    93550,
+    93557,
+    93665,
+    93676,
+    93711,
+    93722,
+    126368,
+    126476,
+    126494,
+    129532,
+    129617,
+    130977,
+    131470,
+    131478,
+    131479,
+    131480,
+    131891,
+    131897,
+    133955,
+    134300,
+    134301,
+    185701,
+    185778,
+    217330,
+    217357,
+    217362,
+    217372,
+    217422,
+    217514,
+    217516,
+    267545,
+    268156,
+    268528,
+    268576,
+    276654,
+    276661,
+    276662,
+    276711,
+    276743,
+    276807,
+    276823,
+    276829,
+    276863,
+    276880,
+    276897,
+    276906,
+    276924,
+    276941,
+    276959,
+    276986,
+    277001,
+    277041,
+    277079,
+    277105,
+    277107,
+    277137,
+    277196,
+    277199,
+    277207,
+    277213,
+    277214,
+    277232,
+    277250,
+    277269,
+    277270,
+    277292,
+    277320,
+    277390,
+    277400,
+    277480,
+    277492,
+    277495,
+    277504,
+    277517,
+    277519,
+    277537,
+    277562,
+    277598,
+    277780,
+    278051,
+    278073,
+    278087,
+    294726,
+    295311,
+    295328,
+    295351,
+    298204,
+    298207,
+    298236,
+    298259,
+    298280,
+    309014,
+    309777,
+    309779,
+    309782,
+    329507,
+    329698,
+    363084,
+    364658,
+    364901,
+    381968,
+    382166,
+    382677,
+    383363,
+    384029,
+    400977,
+    405505,
+    405533,
+    421920,
+    422090,
+    422141,
+    422699,
+    422755,
+    422889,
+    423312,
+    423341,
+    423547,
+    443618,
+    443624,
+    443640,
+    443657,
+    443667,
+    443676,
+    443683,
+    443714,
+    443715,
+    443717,
+    443723,
+    443736,
+    443773,
+    443805,
+    443806,
+    443814,
+    443818,
+    443838,
+    443850,
+    443870,
+    443894,
+    443907,
+    443920,
+    443980,
+    443989,
+    444010,
+    444031,
+    444035,
+    444040,
+    444110,
+    444118,
+    444121,
+    444140,
+    444162,
+    444178,
+    444185,
+    444197,
+    444227,
+    444246,
+    444291,
+    444317,
+    444318,
+    444324,
+    444326,
+    444338,
+    444348,
+    444349,
+    444352,
+    444397,
+    444417,
+    444421,
+    444462,
+    444550,
+    444568,
+    444571,
+    444589,
+    444612,
+    444658,
+    444661,
+    444700,
+    444701,
+    444744,
+    444746,
+    444753,
+    444776,
+    444792,
+    444843,
+    444852,
+    444853,
+    444961,
+    444987,
+    444996,
+    445020,
+    445037,
+    445053,
+    445071,
+    445088,
+    445109,
+    445113,
+    445118,
+    445154,
+    445159,
+    445167,
+    445174,
+    445175,
+    445199,
+    445206,
+    445256,
+    445257,
+    445275,
+    445336,
+    445360,
+    445362,
+    445418,
+    445419,
+    445421,
+    465503,
+    465552,
+    466261,
+    466286
+  ],
+  "code_version": "f7ac085",
+  "library_versions": {
+    "python": "3.14.10",
+    "torch": "2.15.0+cu132",
+    "transformers": "5.27.0"
+  },
+  "device": "cuda",
+  "gpu": "NVIDIA RTX PRO 5000 Blackwell",
+  "gpu_peak_mb": 8055.3,
+  "questions_sha256": "522d3764eba5c297f9fc630073ce5e897eac134e1d04824fed4d5349e605e338"
+}
