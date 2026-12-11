@@ -140,16 +140,16 @@ def filter_questions(
     def asked(q: Question, prompt: str, field: str) -> str:
         return prompt if prefixes is None else getattr(prefixes[q.uid], field) + prompt
 
-    accepted: dict[int, AcceptedNames] = {}
+    names_of: dict[int, AcceptedNames] = {}
 
     def fact_stated(q: Question) -> bool:
         text = asked(q, q.prompt, "two_step")
         if clean_names:
             prefix = "" if prefixes is None else prefixes[q.uid].two_step
-            accepted[q.uid] = accepted_names(q, prefix)
+            names_of[q.uid] = accepted_names(q, prefix)
         if q.fact.lower() in text.lower():
             return True
-        return clean_names and not accepted[q.uid].facts
+        return clean_names and not names_of[q.uid].facts
 
     stated = [fact_stated(q) for q in alive]
     _record(funnel, "fact_in_prompt", [q.prompt for q, gone in zip(alive, stated, strict=True) if gone])
@@ -157,7 +157,7 @@ def filter_questions(
 
     if clean_names:
         def answer_stated(q: Question) -> bool:
-            return bool(names_in_text([q.answer], q.prompt)) or not accepted[q.uid].answers
+            return bool(names_in_text([q.answer], q.prompt)) or not names_of[q.uid].answers
 
         leaked = [answer_stated(q) for q in alive]
         _record(funnel, "answer_in_prompt", [q.prompt for q, gone in zip(alive, leaked, strict=True) if gone])
@@ -175,8 +175,8 @@ def filter_questions(
     alive = placed
     _record(funnel, "position", [q.prompt for q in unplaced])
 
-    answers = {q.uid: first_tokens(lm, accepted[q.uid].answers if clean_names else q.answer_aliases) for q in alive}
-    facts = {q.uid: first_tokens(lm, accepted[q.uid].facts if clean_names else fact_names(q)) for q in alive}
+    answers = {q.uid: first_tokens(lm, names_of[q.uid].answers if clean_names else q.answer_aliases) for q in alive}
+    facts = {q.uid: first_tokens(lm, names_of[q.uid].facts if clean_names else fact_names(q)) for q in alive}
 
     for name, field, text_of, accepted in (
         ("two_step_wrong", "two_step", lambda q: asked(q, q.prompt, "two_step"), answers),

@@ -89,7 +89,8 @@ agy's review of the finished branch (six rounds, `0477521..5b01d6e`) found defec
 What stage 3 must do because of this:
 
 - Rebuild each prompt's prefix from the recorded `example_uids` of the stage 0 result it uses, never by choosing examples again with the current code.
-- Recompute each question's accepted names with the rule the recorded run used (`filters.filter_questions` keeps them internal; the result records only the predictions).
+- Recompute each question's accepted names with `filters.accepted_names(question, two_step_prefix)`, the function `filter_questions` itself uses (the result records only the predictions). Since the owner's ruling of 2026-12-12 an answer counts only through a clean name: no fallback to all aliases. Drop every recorded pair in which either question has no accepted answer or fact name, and report how many. On the training and development survivors this drops 4 pairs (La Congolaise, La Concorde and both Santa Clara questions, with their partners): 788 → 780 survivors, 324 → 316 outside the two named categories. How many test pairs it drops is known only once stage 3 reads the test questions.
+- Report the 20 training and development survivors whose answer is written in their own step-2 prompt separately (owner ruling 2026-12-12: a diagnostic, not a filter).
 - Treat the recorded results as reproducible only at code version 68cb053 (training and development) and 57673f5 (test).
 
 Checks of that, on this machine's CPU (Qwen, float32, code 764c6cb):
