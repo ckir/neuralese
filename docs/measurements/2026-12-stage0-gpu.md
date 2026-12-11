@@ -1,6 +1,6 @@
 # Stage 0 count with worked examples, on a rented GPU (2026-12-11)
 
-Status: **stage 0 is complete. Qwen 2.5 1.5B (float32) passes the owner's bar on training and development (788 survivors, 324 outside the two named categories; bar 400 and 160) and on test (174 survivors, 88 outside them; bar 100 and 40).** It is pinned as `THOUGHTS_MODEL`. The two named categories are `person-birthcity-cntry` and `univ-hqcity-cntry`. The first results below, at code version f7ac085, are kept for the record.
+Status: **the stage 0 counts are recorded: Qwen 2.5 1.5B (float32) passes the owner's bar on training and development (788 survivors, 324 outside the two named categories; bar 400 and 160) and on test (174 survivors, 88 outside them; bar 100 and 40), and is pinned as `THOUGHTS_MODEL`. The branch review that followed changed the filter and example code (see "After the branch review" below), so these results reproduce only at the code versions they were made with; what to do about that is with the owner.** The two named categories are `person-birthcity-cntry` and `univ-hqcity-cntry`. The first results below, at code version f7ac085, are kept for the record.
 
 ## Why this run
 
@@ -77,6 +77,20 @@ Run once on the 9,293 test questions, after the two categories above were commit
 - 24 categories (14 with at least 4 survivors), 15 first-step relations. Held-out detector relations: `univ-hqcity` 50, `person-spouse` 16, `song-singer` 0.
 - Question funnel: `no_examples` 115, `fact_in_prompt` 7, `answer_in_prompt` 54, `position` 18, `two_step_wrong` 7,568, `step1_wrong` 1,162, `step2_wrong` 73. Pair funnel: `common_first_word` 1, `same_fact_token` 26, `same_answer_token` 21.
 - The result records every prediction (9,099 questions reached the model), the 87 pairs, and the per-category, per-relation and held-out breakdowns: `stage0-gpu/final-test/final-test-qwen.json`.
+
+## After the branch review (capstone, 2026-12-12)
+
+agy's review of the finished branch (six rounds, `0477521..5b01d6e`) found defects in code that the recorded runs used. Measured on the training and development questions:
+
+- **Position bug (fixed in d16b163).** The search for the end of a phrase lower-cased the prompt, and "İ".lower() is two characters, so every offset after an "İ" moved. 75 questions were removed at `position` that should have reached the model, among them all 62 of `president-cntry-anthem` and `anthem-cntry-president` (an example line contains "İstiklâl Marşı"). The error only removed questions; it never kept a wrong one. The test run's `position` step removed 18; how many of them were this bug is not known, because finding out means reading the test questions again.
+- **Examples (fixed in f067f90 and 6a71070).** An example is no longer used for a question when its text contains the question's answer or fact as a later word, and a question with a web address in it is never an example. No recorded survivor had its answer or fact in an example line. But the current code picks different examples than the recorded runs in 12 categories, `person-birthcity-cntry` among them.
+- **Two weak spots left for the owner.** 4 of the 788 recorded survivors were accepted on a name that fails the clean rule, because the rule falls back to all names when none passes (" La" for "La Congolaise", " Santa" for "Santa Clara"). 20 of 788 have their answer written in their own step-2 prompt ("Singapore Airlines has its headquarters in the country of" / "Singapore").
+
+What stage 3 must do because of this:
+
+- Rebuild each prompt's prefix from the recorded `example_uids` of the stage 0 result it uses, never by choosing examples again with the current code.
+- Recompute each question's accepted names with the rule the recorded run used (`filters.filter_questions` keeps them internal; the result records only the predictions).
+- Treat the recorded results as reproducible only at code version 68cb053 (training and development) and 57673f5 (test).
 
 ## Not done
 
