@@ -200,7 +200,7 @@ def count(
     and the clean-name rule (`clean_names_of`) is applied to the answers and facts in both filters.
     With `shard` = (i, k) only the questions at positions p of `questions` with p % k == i are filtered;
     their examples do not depend on k. With `filter_only` there is no pairing: `pairs`, `survivors`,
-    `survival_rate` and the pair funnel are null and there is no "pair" phase.
+    `survivors_by_split`, `survival_rate` and the pair funnel are null and there is no "pair" phase.
     `sample` is only recorded in the result, as the number of questions that was asked for (None: all).
 
     The result records enough to re-check it without running it again: `predictions` (uid as a string ->
@@ -236,6 +236,7 @@ def count(
             "pairs": None,
             "survivors": None,
             "survival_rate": None,
+            "survivors_by_split": None,
             "pair_funnel_text": None,
             "pair_funnel": None,
             "pair_uids": None,
@@ -250,6 +251,7 @@ def count(
         survivors = 2 * len(pairs)
         in_pairs = [q for pair in pairs for q in pair]
         result |= {
+            "pairs": len(pairs),
             "survivors": survivors,
             "survival_rate": survivors / len(questions) if questions else 0.0,
             "survivors_by_split": _survivors_by_split(pairs),

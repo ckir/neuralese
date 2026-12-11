@@ -561,6 +561,7 @@ NEW_COUNT_KEYS = {
     "survivors_by_relation",
     "survivors_detector_holdout_by_relation",
     "kept_by_category",
+    "pairs",
 }
 QUESTION_STEPS = ["fact_in_prompt", "position", "two_step_wrong", "step1_wrong", "step2_wrong"]
 PAIR_STEPS = ["common_first_word", "same_fact_token", "same_answer_token"]
@@ -605,7 +606,7 @@ def test_count_default_output_keeps_its_old_keys_and_adds_the_new_ones(offline, 
     out = tmp_path / "c.json"
     assert run(capsys, "count", "--model", "pythia", "--format", "float32", "--sample", "6", "--out", str(out))[0] == 0
     result = read(out)
-    assert set(result) == OLD_COUNT_KEYS | NEW_COUNT_KEYS  # in particular, no "pairs" key outside --filter-only
+    assert set(result) == OLD_COUNT_KEYS | NEW_COUNT_KEYS  # "pairs" is null with --filter-only
     assert result["examples"] == 0 and result["shard"] is None
     assert result["kept_uids"] == sorted(result["kept_uids"]) and isinstance(result["code_version"], str)
     assert set(result["library_versions"]) == {"python", "torch", "transformers"}
@@ -620,7 +621,7 @@ def test_count_result_kept_uids_are_the_questions_that_passed_the_filters(tiny_l
     result = count(tiny_lm, questions, PhaseLog(tmp_path / "p.jsonl"))
     assert result["kept_uids"] == [1, 3]
     assert (result["examples"], result["shard"]) == (0, None)
-    assert "pairs" not in result
+    assert result["pairs"] == len(result["pair_uids"])
     json.dumps(result)
 
 
@@ -789,11 +790,11 @@ def test_filter_only_skips_pairing(novel, monkeypatch, tmp_path, capsys):
     assert phases_of(tmp_path / "f.json.phases.jsonl") == ["download", "load", "filter"]
     assert result["pairs"] is None and result["survivors"] is None and result["survival_rate"] is None
     assert result["pair_funnel"] is None and result["pair_funnel_text"] is None
-    assert "survivors_by_split" not in result
+    assert result["survivors_by_split"] is None
     assert result["kept_uids"] == [0, 1, 2, 3] and result["sample_size"] == 4
     assert result["question_funnel_text"].splitlines()[-1] == "remaining: 4"
     assert [step[0] for step in result["question_funnel"]] == QUESTION_STEPS
-    assert set(result) == (OLD_COUNT_KEYS | NEW_COUNT_KEYS | {"pairs"}) - {"survivors_by_split"}
+    assert set(result) == OLD_COUNT_KEYS | NEW_COUNT_KEYS
     lines = lines_of(tmp_path / "f.json.phases.jsonl")
     assert result["seconds"] == [rec["seconds"] for rec in lines if rec["event"] == "end" and rec["phase"] == "filter"][0]
 
@@ -1341,3 +1342,12 @@ def test_final_test_with_examples_records_predictions_and_breakdowns(novel, monk
     assert result["survivors_by_category"] == {category: 2}
     assert sum(result["survivors_by_relation"].values()) == 2
     assert set(result["survivors_detector_holdout_by_relation"]) <= set(result["survivors_by_relation"])
+
+
+def test_count_keys_are_the_same_with_and_without_pairing(tiny_lm, monkeypatch, tmp_path):
+    questions = novel_questions()
+    install_known(monkeypatch, tiny_lm, questions, {0, 1, 2, 3})
+    paired = count(tiny_lm, questions, PhaseLog(tmp_path / "a.jsonl"))
+    filtered = count(tiny_lm, questions, PhaseLog(tmp_path / "b.jsonl"), filter_only=True)
+    assert set(paired) == set(filtered)
+    assert paired["pairs"] == len(paired["pair_uids"]) and filtered["survivors_by_split"] is None
