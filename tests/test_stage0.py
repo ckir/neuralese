@@ -476,6 +476,32 @@ def test_final_test_leaves_no_marker_when_the_download_fails(offline, monkeypatc
     assert run(capsys, *argv)[0] == 0
 
 
+def test_final_test_leaves_no_marker_when_the_model_fails_to_load(offline, monkeypatch, tmp_path, capsys):
+    out = tmp_path / "final.json"
+    argv = ("count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out))
+    real_load = stage0.load_model
+
+    def failing(key, fmt, device="auto"):
+        raise stage0.ModelUnavailable("out of memory")
+
+    monkeypatch.setattr(stage0, "load_model", failing)
+    assert run(capsys, *argv)[0] == 1
+    assert not (tmp_path / "cache" / "final-test-pythia.started").exists()
+    monkeypatch.setattr(stage0, "load_model", real_load)
+    assert run(capsys, *argv)[0] == 0
+
+
+def test_refused_final_test_fetches_nothing_and_writes_no_log(offline, tmp_path, capsys):
+    marker = tmp_path / "cache" / "final-test-pythia.started"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("{}")
+    out = tmp_path / "other.json"
+    code, _, err = run(capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out))
+    assert code == 1 and f"refusing to run the final test again: {marker} records an earlier final test" in err
+    assert offline.fetch == [] and offline.download == [] and offline.load == []
+    assert not list(tmp_path.glob("other.json*"))
+
+
 def test_emit_exclusive_keeps_the_result_when_out_exists(tmp_path):
     out = tmp_path / "r.json"
     out.write_text("old")
