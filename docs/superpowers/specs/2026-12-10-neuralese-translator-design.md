@@ -396,6 +396,10 @@ target; the listener must pick it.
   translator will say so and not pretend.
 - The messages half translates agents trained here on a colour game, not production AI systems.
 
+## Owner rulings after stage 0
+
+- 2026-12-11: stage 0 found 0 of 506 sampled questions that either candidate model answers under the stage 0 rule (floor: 200); see `docs/measurements/2026-12-stage0.md`. The owner ruled: build the messages half (stage 2) now and park the thoughts half (stages 3 and 4). Stage 2 does not depend on the thoughts model.
+
 ## Stand-downs
 
 Review findings that were set aside, with the measurement that settled each.
