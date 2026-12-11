@@ -224,3 +224,6 @@ __marimo__/
 
 # Trained parts
 artifacts/
+
+# Measurement run logs
+docs/measurements/stage0/*.stderr.txt
