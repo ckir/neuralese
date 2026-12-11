@@ -385,13 +385,56 @@ def test_clean_names_apply_to_answers_and_facts(tiny_lm, monkeypatch):
     assert filter_questions(tiny_lm, [fact_q], clean_names=True)[0] == [fact_q]
 
 
-def test_clean_names_keep_the_names_when_none_survive_in_a_question(tiny_lm, monkeypatch):
+def test_clean_names_keep_the_clean_answer_and_remove_a_question_with_none(tiny_lm, monkeypatch):
     q = make(1, answer="cat", aliases=("cat", "the"))  # "cat" is clean, "the" is not
     install_fake(monkeypatch, tiny_lm, knows(q, two="cat", one="France", second="cat"))
     assert filter_questions(tiny_lm, [q], clean_names=True)[0] == [q]
-    q = make(2, answer="UK", aliases=("UK", "the UK"))  # nothing is clean: all names count
+    # nothing is clean: no answer name counts (owner ruling 2026-12-12), so the question goes at answer_in_prompt
+    q = make(2, answer="UK", aliases=("UK", "the UK"))
+    calls = install_fake(monkeypatch, tiny_lm, knows(q, two="the", one="France", second="UK"))
+    kept, funnel = filter_questions(tiny_lm, [q], clean_names=True)
+    assert kept == [] and {n: k for n, k, _ in funnel.steps}["answer_in_prompt"] == 1 and calls == []
+    # without clean_names every alias still counts
     install_fake(monkeypatch, tiny_lm, knows(q, two="the", one="France", second="UK"))
-    assert filter_questions(tiny_lm, [q], clean_names=True)[0] == [q]
+    assert filter_questions(tiny_lm, [q])[0] == [q]
+
+
+def test_accepted_names_leave_out_names_in_the_prompt_and_unclean_answers():
+    q = make(1, fact="Shinzo Abe", answer="Tokyo", aliases=("Tokyo", "the capital", "TK"), prompt="Q1 the wife of Abe was born in")
+    # "Abe" (the fact's last word) is in the prompt; "the capital" and "TK" are not clean answer names
+    assert filters.accepted_names(q) == filters.AcceptedNames(facts=("Shinzo Abe",), answers=("Tokyo",))
+    # the fact is checked against the two-step prefix and the prompt together, the answer against the bare prompt
+    assert filters.accepted_names(q, "Shinzo Abe lived in Tokyo.\n") == filters.AcceptedNames(facts=(), answers=("Tokyo",))
+    # no clean answer name: none is accepted; a fact with no clean name keeps all of its names
+    q = make(2, fact="UK", answer="La Congolaise", aliases=("La Congolaise",))
+    assert filters.accepted_names(q) == filters.AcceptedNames(facts=("UK",), answers=())
+    # input order is kept, and the result cannot be changed
+    q = make(3, fact="Mount Fuji", answer="Kyoto", aliases=("Kyoto", "Heian-kyo"))
+    names = filters.accepted_names(q)
+    assert names == filters.AcceptedNames(facts=("Mount Fuji", "Fuji"), answers=("Kyoto", "Heian-kyo"))
+    with pytest.raises(AttributeError):
+        names.answers = ()
+
+
+def test_filter_questions_takes_its_names_from_accepted_names(tiny_lm, monkeypatch):
+    q = make(1)
+    seen = []
+    real = filters.accepted_names
+
+    def spy(question, two_step_prefix=""):
+        seen.append((question.uid, two_step_prefix))
+        return real(question, two_step_prefix)
+
+    monkeypatch.setattr(filters, "accepted_names", spy)
+    prefix = prefixed()
+    install_fake(monkeypatch, tiny_lm, {prefix.two_step + q.prompt: "Dune", prefix.step1 + q.step1_prompt: "France", prefix.step2 + q.step2_prompt: "Dune"})
+    assert filter_questions(tiny_lm, [q], prefixes={1: prefix}, clean_names=True)[0] == [q]
+    assert set(seen) == {(1, prefix.two_step)}
+    # what the helper accepts is what the filter accepts
+    monkeypatch.setattr(filters, "accepted_names", lambda question, two_step_prefix="": filters.AcceptedNames(facts=("France",), answers=("cat",)))
+    install_fake(monkeypatch, tiny_lm, {prefix.two_step + q.prompt: "Dune", prefix.step1 + q.step1_prompt: "France", prefix.step2 + q.step2_prompt: "Dune"})
+    kept, funnel = filter_questions(tiny_lm, [q], prefixes={1: prefix}, clean_names=True)
+    assert kept == [] and {n: k for n, k, _ in funnel.steps}["two_step_wrong"] == 1
 
 
 def test_filter_pairs_uses_clean_names_when_asked(tiny_lm):

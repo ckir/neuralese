@@ -70,6 +70,31 @@ def _record(funnel: Funnel, name: str, removed: list[str]) -> None:
     funnel.steps.append((name, len(removed), removed[:_MAX_EXAMPLES]))
 
 
+@dataclass(frozen=True)
+class AcceptedNames:
+    """The names that count as right for one question: `facts` for the first-step prompt, `answers` for the others."""
+
+    facts: tuple[str, ...]
+    answers: tuple[str, ...]
+
+
+def accepted_names(q: Question, two_step_prefix: str = "") -> AcceptedNames:
+    """The names that count as right in stage 0 with `clean_names`, in input order.
+
+    `facts` are the clean names of the fact (`clean_names_of(fact_names(q))`, all of them when none is clean)
+    that do not occur as a whole word in `two_step_prefix + q.prompt`. `answers` are the clean names of the
+    answer aliases (no fallback: an alias that is not clean never counts) that do not occur in the bare
+    `q.prompt`. Stage 3 must use this function, with the two-step prefix rebuilt from the recorded
+    `example_uids`, rather than recompute the names. An empty `answers` or `facts` means the question has no
+    name that counts.
+    """
+    text = two_step_prefix + q.prompt
+    return AcceptedNames(
+        facts=tuple(n for n in clean_names_of(fact_names(q)) if not names_in_text([n], text)),
+        answers=tuple(n for n in clean_names_of(q.answer_aliases, fallback=False) if not names_in_text([n], q.prompt)),
+    )
+
+
 def filter_questions(
     lm: LoadedModel,
     questions: list[Question],
@@ -97,7 +122,9 @@ def filter_questions(
     or when none of the clean names of the fact (`fact_names`) is absent from that text, and a step
     `answer_in_prompt`, right after it, removes one when its canonical answer occurs in its bare prompt (an
     example's own answer in a prefix is not a leak of this one's) or when none of the clean names of its
-    answer aliases is absent from that prompt. The names left are the ones that count as right.
+    answer aliases is absent from that prompt: a question also goes there when none of its answer aliases is
+    a clean name (no fallback for answers; facts keep it). The names left are the ones that count as right
+    (`accepted_names`).
 
     With `predictions` (a dict the caller owns) it is filled as `predictions[uid][field] = [token_id,
     token_text]` for every prompt that was asked, field "two_step", "step1" or "step2", so a question
@@ -113,17 +140,16 @@ def filter_questions(
     def asked(q: Question, prompt: str, field: str) -> str:
         return prompt if prefixes is None else getattr(prefixes[q.uid], field) + prompt
 
-    accepted_facts: dict[int, list[str]] = {}
-    accepted_answers: dict[int, list[str]] = {}
+    accepted: dict[int, AcceptedNames] = {}
 
     def fact_stated(q: Question) -> bool:
         text = asked(q, q.prompt, "two_step")
+        if clean_names:
+            prefix = "" if prefixes is None else prefixes[q.uid].two_step
+            accepted[q.uid] = accepted_names(q, prefix)
         if q.fact.lower() in text.lower():
             return True
-        if clean_names:
-            accepted_facts[q.uid] = [n for n in clean_names_of(fact_names(q)) if not names_in_text([n], text)]
-            return not accepted_facts[q.uid]
-        return False
+        return clean_names and not accepted[q.uid].facts
 
     stated = [fact_stated(q) for q in alive]
     _record(funnel, "fact_in_prompt", [q.prompt for q, gone in zip(alive, stated, strict=True) if gone])
@@ -131,8 +157,7 @@ def filter_questions(
 
     if clean_names:
         def answer_stated(q: Question) -> bool:
-            accepted_answers[q.uid] = [n for n in clean_names_of(q.answer_aliases) if not names_in_text([n], q.prompt)]
-            return bool(names_in_text([q.answer], q.prompt)) or not accepted_answers[q.uid]
+            return bool(names_in_text([q.answer], q.prompt)) or not accepted[q.uid].answers
 
         leaked = [answer_stated(q) for q in alive]
         _record(funnel, "answer_in_prompt", [q.prompt for q, gone in zip(alive, leaked, strict=True) if gone])
@@ -150,8 +175,8 @@ def filter_questions(
     alive = placed
     _record(funnel, "position", [q.prompt for q in unplaced])
 
-    answers = {q.uid: first_tokens(lm, accepted_answers[q.uid] if clean_names else q.answer_aliases) for q in alive}
-    facts = {q.uid: first_tokens(lm, accepted_facts[q.uid] if clean_names else fact_names(q)) for q in alive}
+    answers = {q.uid: first_tokens(lm, accepted[q.uid].answers if clean_names else q.answer_aliases) for q in alive}
+    facts = {q.uid: first_tokens(lm, accepted[q.uid].facts if clean_names else fact_names(q)) for q in alive}
 
     for name, field, text_of, accepted in (
         ("two_step_wrong", "two_step", lambda q: asked(q, q.prompt, "two_step"), answers),

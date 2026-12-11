@@ -1,3 +1,5 @@
+import pytest
+
 from neuralese.thoughts.names import COMMON_FIRST_WORDS, GENERIC_NAME_WORDS, clean_names_of, first_word, names_in_text
 
 
@@ -23,6 +25,17 @@ def test_clean_names_unchanged_rules_still_hold():
     assert clean_names_of(["the UK", "UK"]) == ["the UK", "UK"]
     assert clean_names_of([]) == []
     assert clean_names_of(iter(["St. Louis", "Cat", "Saint Paul", "Mo"])) == ["Cat"]
+
+
+def test_clean_names_without_fallback_leave_nothing_when_none_is_clean():
+    assert clean_names_of(["the UK", "UK"], fallback=False) == []
+    assert clean_names_of(["La Congolaise"], fallback=False) == []
+    assert clean_names_of(iter(["University", "City"]), fallback=False) == []
+    assert clean_names_of([], fallback=False) == []
+    # with a clean name present the keyword changes nothing
+    assert clean_names_of(["the US", "US", "United States"], fallback=False) == ["United States"]
+    with pytest.raises(TypeError):
+        clean_names_of(["Dune"], False)  # keyword only
 
 
 def test_first_word_and_common_first_words_live_here():

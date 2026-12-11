@@ -22,20 +22,22 @@ def first_word(text: str) -> str:
     return words[0].lower() if words else ""
 
 
-def clean_names_of(names: Iterable[str]) -> list[str]:
+def clean_names_of(names: Iterable[str], *, fallback: bool = True) -> list[str]:
     """The names longer than 2 characters whose first word is not in `COMMON_FIRST_WORDS` and that are not
-    a single word of `GENERIC_NAME_WORDS` (any case); all of them when none is left.
+    a single word of `GENERIC_NAME_WORDS` (any case); all of them when none is left, unless `fallback` is
+    False, which returns the clean names even when there are none.
 
     A short name or one that starts with an article or the like ("the US", "US") begins with a token that
     many other names begin with, so the model's top token being that token says little; the same holds for
     a name that is only "University" or "City".
     """
     names = list(names)
-    return [
+    clean = [
         name
         for name in names
         if len(name) > 2 and first_word(name) not in COMMON_FIRST_WORDS and not (len(name.split()) == 1 and first_word(name) in GENERIC_NAME_WORDS)
-    ] or names
+    ]
+    return clean or names if fallback else clean
 
 
 def names_in_text(names: Iterable[str], text: str) -> list[str]:
