@@ -1,0 +1,12 @@
+measure-pythia-float32-run1 exit=0
+measure-pythia-bfloat16-run1 exit=0
+measure-qwen-float32-run1 exit=0
+measure-qwen-bfloat16-run1 exit=0
+measure-pythia-float32-run2 exit=0
+measure-pythia-bfloat16-run2 exit=0
+measure-qwen-float32-run2 exit=0
+measure-qwen-bfloat16-run2 exit=0
+3.19 3.20 3.22 1/814 487819
+count-pythia exit=0
+count-qwen exit=0
+2.38 2.85 3.01 1/800 497134

@@ -1,0 +1,66 @@
+{
+  "model": "Qwen/Qwen2.5-1.5B",
+  "revision": "8faed761d45a263340a0528343f099c05c9a4323",
+  "number_format": "float32",
+  "seed": 0,
+  "sample_size": 506,
+  "survivors": 0,
+  "survival_rate": 0.0,
+  "survivors_by_split": {},
+  "question_funnel_text": "fact_in_prompt: -0\nposition: -0\ntwo_step_wrong: -482 (e.g. The singer of 'Breaking News' was born in the country of | The author of the novel The Signifying Monkey was born in the city of | The organization led by CEO Erik Collado Vidal was founded by the person named)\nstep1_wrong: -24 (e.g. The spouse of Miroslav Cerar was born in the city of | The spouse of Noriko Matsumoto was born in the country of | The organization led by CEO Aleem Shah khilji has its headquarters in the country of)\nstep2_wrong: -0\nremaining: 0",
+  "pair_funnel_text": "common_first_word: -0\nsame_fact_token: -0\nsame_answer_token: -0\nremaining: 0",
+  "question_funnel": [
+    [
+      "fact_in_prompt",
+      0,
+      []
+    ],
+    [
+      "position",
+      0,
+      []
+    ],
+    [
+      "two_step_wrong",
+      482,
+      [
+        "The singer of 'Breaking News' was born in the country of",
+        "The author of the novel The Signifying Monkey was born in the city of",
+        "The organization led by CEO Erik Collado Vidal was founded by the person named"
+      ]
+    ],
+    [
+      "step1_wrong",
+      24,
+      [
+        "The spouse of Miroslav Cerar was born in the city of",
+        "The spouse of Noriko Matsumoto was born in the country of",
+        "The organization led by CEO Aleem Shah khilji has its headquarters in the country of"
+      ]
+    ],
+    [
+      "step2_wrong",
+      0,
+      []
+    ]
+  ],
+  "pair_funnel": [
+    [
+      "common_first_word",
+      0,
+      []
+    ],
+    [
+      "same_fact_token",
+      0,
+      []
+    ],
+    [
+      "same_answer_token",
+      0,
+      []
+    ]
+  ],
+  "seconds": 1786.587,
+  "questions_sha256": "522d3764eba5c297f9fc630073ce5e897eac134e1d04824fed4d5349e605e338"
+}

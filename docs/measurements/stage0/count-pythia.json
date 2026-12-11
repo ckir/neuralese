@@ -1,0 +1,66 @@
+{
+  "model": "EleutherAI/pythia-410m",
+  "revision": "9879c9b5f8bea9051dcb0e68dff21493d67e9d4f",
+  "number_format": "float32",
+  "seed": 0,
+  "sample_size": 506,
+  "survivors": 0,
+  "survival_rate": 0.0,
+  "survivors_by_split": {},
+  "question_funnel_text": "fact_in_prompt: -0\nposition: -0\ntwo_step_wrong: -410 (e.g. The spouse of Miroslav Cerar was born in the city of | The author of the novel The Signifying Monkey was born in the city of | The organization led by CEO Erik Collado Vidal was founded by the person named)\nstep1_wrong: -96 (e.g. The singer of 'Breaking News' was born in the country of | The city where the headquarters of Tajikistan National Institute of Art is located is in the country of | The spouse of Noriko Matsumoto was born in the country of)\nstep2_wrong: -0\nremaining: 0",
+  "pair_funnel_text": "common_first_word: -0\nsame_fact_token: -0\nsame_answer_token: -0\nremaining: 0",
+  "question_funnel": [
+    [
+      "fact_in_prompt",
+      0,
+      []
+    ],
+    [
+      "position",
+      0,
+      []
+    ],
+    [
+      "two_step_wrong",
+      410,
+      [
+        "The spouse of Miroslav Cerar was born in the city of",
+        "The author of the novel The Signifying Monkey was born in the city of",
+        "The organization led by CEO Erik Collado Vidal was founded by the person named"
+      ]
+    ],
+    [
+      "step1_wrong",
+      96,
+      [
+        "The singer of 'Breaking News' was born in the country of",
+        "The city where the headquarters of Tajikistan National Institute of Art is located is in the country of",
+        "The spouse of Noriko Matsumoto was born in the country of"
+      ]
+    ],
+    [
+      "step2_wrong",
+      0,
+      []
+    ]
+  ],
+  "pair_funnel": [
+    [
+      "common_first_word",
+      0,
+      []
+    ],
+    [
+      "same_fact_token",
+      0,
+      []
+    ],
+    [
+      "same_answer_token",
+      0,
+      []
+    ]
+  ],
+  "seconds": 502.921,
+  "questions_sha256": "522d3764eba5c297f9fc630073ce5e897eac134e1d04824fed4d5349e605e338"
+}
