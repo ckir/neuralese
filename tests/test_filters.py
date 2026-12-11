@@ -1,6 +1,7 @@
 import pytest
 
 from neuralese.thoughts import filters
+from neuralese.thoughts.examples import Prefixes
 from neuralese.thoughts.filters import (
     COMMON_FIRST_WORDS,
     Funnel,
@@ -243,3 +244,113 @@ def test_question_filter_names_are_the_contract(tiny_lm, monkeypatch, name):
     install_fake(monkeypatch, tiny_lm, {})
     _, f = filter_questions(tiny_lm, [])
     assert name in [n for n, _, _ in f.steps]
+
+
+# --- worked examples before the prompts, and the short-name rule --------------------------------
+
+QUESTION_STEPS = ["fact_in_prompt", "position", "two_step_wrong", "step1_wrong", "step2_wrong"]
+
+
+def prefixed(two="EX2 cat.\n", one="EX1 cat.\n", second="EXS cat.\n"):
+    return Prefixes(two_step=two, step1=one, step2=second, example_uids=(99,))
+
+
+def test_default_call_is_unchanged(tiny_lm, monkeypatch):
+    qs, table = six_questions()
+    install_fake(monkeypatch, tiny_lm, table)
+    kept, funnel = filter_questions(tiny_lm, qs)
+    explicit_kept, explicit_funnel = filter_questions(tiny_lm, qs, prefixes=None, ignore_short_names=False)
+    assert [n for n, _, _ in funnel.steps] == QUESTION_STEPS
+    assert [q.uid for q in kept] == [6]
+    assert (explicit_kept, explicit_funnel) == (kept, funnel)
+
+
+def test_prefix_is_sent_before_each_prompt(tiny_lm, monkeypatch):
+    q = make(1)
+    prefixes = {1: prefixed(two="A1 cat.\n", one="B1 cat.\n", second="C1 cat.\n")}
+    table = {
+        "A1 cat.\n" + q.prompt: "Dune",
+        "B1 cat.\n" + q.step1_prompt: "France",
+        "C1 cat.\n" + q.step2_prompt: "Dune",
+    }
+    calls = install_fake(monkeypatch, tiny_lm, table)
+    kept, funnel = filter_questions(tiny_lm, [q], prefixes=prefixes)
+    assert kept == [q]
+    assert calls == [["A1 cat.\n" + q.prompt], ["B1 cat.\n" + q.step1_prompt], ["C1 cat.\n" + q.step2_prompt]]
+    assert [n for n, _, _ in funnel.steps] == ["no_examples", *QUESTION_STEPS]
+    assert funnel.start == 1 and funnel.remaining() == 1
+
+
+def test_question_without_examples_is_counted_as_no_examples(tiny_lm, monkeypatch):
+    with_examples, without = make(1), make(2)
+    prefixes = {1: prefixed()}
+    table = {
+        "EX2 cat.\n" + with_examples.prompt: "Dune",
+        "EX1 cat.\n" + with_examples.step1_prompt: "France",
+        "EXS cat.\n" + with_examples.step2_prompt: "Dune",
+    }
+    calls = install_fake(monkeypatch, tiny_lm, table)
+    kept, funnel = filter_questions(tiny_lm, [without, with_examples], prefixes=prefixes)
+    assert kept == [with_examples]
+    assert funnel.start == 2 and funnel.steps[0] == ("no_examples", 1, [without.prompt])
+    assert [removed for _, removed, _ in funnel.steps[1:]] == [0, 0, 0, 0, 0]
+    assert all(without.prompt not in prompt and without.step1_prompt not in prompt for call in calls for prompt in call)
+
+
+def test_empty_prefixes_remove_every_question_and_ask_the_model_nothing(tiny_lm, monkeypatch):
+    # an empty mapping is still "prefixes given", not "no prefixes"
+    qs = [make(1), make(2)]
+    calls = install_fake(monkeypatch, tiny_lm, {})
+    kept, funnel = filter_questions(tiny_lm, qs, prefixes={})
+    assert kept == [] and calls == []
+    assert [(n, k) for n, k, _ in funnel.steps] == [("no_examples", 2)] + [(n, 0) for n in QUESTION_STEPS]
+
+
+def test_position_and_fact_checks_ignore_the_prefix(tiny_lm, monkeypatch):
+    # the prefix names this question's fact and its phrase, and the phrase would then occur twice in prefix + prompt
+    q = make(1)
+    prefix = f"{q.fact} {q.phrase}.\n"
+    unplaced_q = unplaced(2)
+    prefixes = {1: prefixed(two=prefix, one=prefix, second=prefix), 2: prefixed(two=unplaced_q.phrase + "\n")}
+    table = {prefix + q.prompt: "Dune", prefix + q.step1_prompt: "France", prefix + q.step2_prompt: "Dune"}
+    install_fake(monkeypatch, tiny_lm, table)
+    kept, funnel = filter_questions(tiny_lm, [q, unplaced_q], prefixes=prefixes)
+    assert kept == [q]
+    steps = {n: k for n, k, _ in funnel.steps}
+    assert steps["fact_in_prompt"] == 0 and steps["position"] == 1
+
+
+def test_short_names_are_ignored_when_a_longer_one_exists(tiny_lm, monkeypatch):
+    q = make(1, answer="Thailand", aliases=("the", "Thailand"))
+    # the model's top token is the article, which is an alias but a short one
+    install_fake(monkeypatch, tiny_lm, knows(q, two="the", one="France", second="Thailand"))
+    kept, funnel = filter_questions(tiny_lm, [q])
+    assert kept == [q]  # without the rule the article counts as the answer
+    kept, funnel = filter_questions(tiny_lm, [q], ignore_short_names=True)
+    assert kept == [] and {n: k for n, k, _ in funnel.steps}["two_step_wrong"] == 1
+
+
+def test_short_names_are_ignored_for_the_fact_names_too(tiny_lm, monkeypatch):
+    # names of the fact: "the cat" and its last word "cat" (3 characters, so ignored)
+    q = make(1, fact="the cat")
+    install_fake(monkeypatch, tiny_lm, knows(q, two="Dune", one="cat", second="Dune"))
+    assert filter_questions(tiny_lm, [q])[0] == [q]
+    kept, funnel = filter_questions(tiny_lm, [q], ignore_short_names=True)
+    assert kept == [] and {n: k for n, k, _ in funnel.steps}["step1_wrong"] == 1
+
+
+def test_a_name_of_exactly_four_characters_is_kept_by_the_rule(tiny_lm, monkeypatch):
+    # "Dune" is 4 characters, "the" 3: the longer-than-3 rule keeps "Dune" and drops "the"
+    q = make(1, answer="Dune", aliases=("the", "Dune"))
+    install_fake(monkeypatch, tiny_lm, knows(q, two="Dune", one="France", second="Dune"))
+    assert filter_questions(tiny_lm, [q], ignore_short_names=True)[0] == [q]
+
+
+def test_short_names_are_kept_when_they_are_all_there_is(tiny_lm, monkeypatch):
+    q = make(1, answer="UK", aliases=("UK",))
+    install_fake(monkeypatch, tiny_lm, knows(q, two="UK", one="France", second="UK"))
+    kept, _ = filter_questions(tiny_lm, [q], ignore_short_names=True)
+    assert kept == [q]
+    q = make(2, answer="cat", aliases=("cat", "the"))  # both short: the whole list is used
+    install_fake(monkeypatch, tiny_lm, knows(q, two="the", one="France", second="cat"))
+    assert filter_questions(tiny_lm, [q], ignore_short_names=True)[0] == [q]

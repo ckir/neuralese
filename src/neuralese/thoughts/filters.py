@@ -11,6 +11,7 @@ that is, twice the number of pairs.
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from neuralese.thoughts.examples import Prefixes
 from neuralese.thoughts.model import LoadedModel, top_next_tokens
 from neuralese.thoughts.positions import PositionError, phrase_end
 from neuralese.thoughts.questions import Question, fact_names
@@ -20,6 +21,7 @@ COMMON_FIRST_WORDS = frozenset(
 )
 
 _MAX_EXAMPLES = 3
+_SHORT_NAME = 3  # with `ignore_short_names`, a name of this many characters or fewer is left out
 
 
 @dataclass
@@ -68,7 +70,19 @@ def _record(funnel: Funnel, name: str, removed: list[str]) -> None:
     funnel.steps.append((name, len(removed), removed[:_MAX_EXAMPLES]))
 
 
-def filter_questions(lm: LoadedModel, questions: list[Question]) -> tuple[list[Question], Funnel]:
+def _without_short_names(names: Iterable[str]) -> list[str]:
+    """The names longer than `_SHORT_NAME` characters; all of them when none is."""
+    names = list(names)
+    return [name for name in names if len(name) > _SHORT_NAME] or names
+
+
+def filter_questions(
+    lm: LoadedModel,
+    questions: list[Question],
+    *,
+    prefixes: dict[int, Prefixes] | None = None,
+    ignore_short_names: bool = False,
+) -> tuple[list[Question], Funnel]:
     """Keep the questions whose fact the model demonstrably knows, step by step.
 
     A question "answers correctly" at a prompt when the model's top next token after it is the first
@@ -77,9 +91,18 @@ def filter_questions(lm: LoadedModel, questions: list[Question]) -> tuple[list[Q
     `fact_in_prompt` (the fact's full name occurs in the prompt, ignoring case), `position`
     (`phrase_end` raises), `two_step_wrong`, `step1_wrong`, `step2_wrong`. The two-step prompt runs
     first because it removes the most, so the single-step prompts run only on its survivors.
+
+    With `prefixes` (even an empty mapping) a first step `no_examples` removes the questions that have
+    no entry, and the model is given each entry's prefix before the matching prompt; `fact_in_prompt`
+    and `position` still look at the bare prompt. With `ignore_short_names`, the names accepted at a
+    step are cut to those longer than 3 characters, unless that would leave none.
     """
     funnel = Funnel(start=len(questions), steps=[])
     alive = list(questions)
+
+    if prefixes is not None:
+        _record(funnel, "no_examples", [q.prompt for q in alive if q.uid not in prefixes])
+        alive = [q for q in alive if q.uid in prefixes]
 
     stated = [q.fact.lower() in q.prompt.lower() for q in alive]
     _record(funnel, "fact_in_prompt", [q.prompt for q, gone in zip(alive, stated, strict=True) if gone])
@@ -97,14 +120,19 @@ def filter_questions(lm: LoadedModel, questions: list[Question]) -> tuple[list[Q
     alive = placed
     _record(funnel, "position", [q.prompt for q in unplaced])
 
-    answers = {q.uid: first_tokens(lm, q.answer_aliases) for q in alive}
-    facts = {q.uid: first_tokens(lm, fact_names(q)) for q in alive}
-    for name, prompt_of, accepted in (
-        ("two_step_wrong", lambda q: q.prompt, answers),
-        ("step1_wrong", lambda q: q.step1_prompt, facts),
-        ("step2_wrong", lambda q: q.step2_prompt, answers),
+    names = _without_short_names if ignore_short_names else list
+    answers = {q.uid: first_tokens(lm, names(q.answer_aliases)) for q in alive}
+    facts = {q.uid: first_tokens(lm, names(fact_names(q))) for q in alive}
+
+    def asked(q: Question, prompt: str, field: str) -> str:
+        return prompt if prefixes is None else getattr(prefixes[q.uid], field) + prompt
+
+    for name, text_of, accepted in (
+        ("two_step_wrong", lambda q: asked(q, q.prompt, "two_step"), answers),
+        ("step1_wrong", lambda q: asked(q, q.step1_prompt, "step1"), facts),
+        ("step2_wrong", lambda q: asked(q, q.step2_prompt, "step2"), answers),
     ):
-        right = _top_is_in(lm, [(q, prompt_of(q)) for q in alive], accepted)
+        right = _top_is_in(lm, [(q, text_of(q)) for q in alive], accepted)
         _record(funnel, name, [q.prompt for q, ok in zip(alive, right, strict=True) if not ok])
         alive = [q for q, ok in zip(alive, right, strict=True) if ok]
     return alive, funnel
