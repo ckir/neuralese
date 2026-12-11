@@ -1,6 +1,9 @@
+import functools
 import hashlib
 import http.client
+import inspect
 import io
+import urllib.request
 
 import pytest
 
@@ -29,6 +32,13 @@ class BrokenStream(io.BytesIO):
     def read(self, size=-1):
         if self.tell() > 0:
             raise OSError("connection reset")
+        return super().read(16)
+
+
+class StalledStream(io.BytesIO):
+    def read(self, size=-1):
+        if self.tell() > 0:
+            raise TimeoutError("timed out")
         return super().read(16)
 
 
@@ -104,3 +114,31 @@ def test_corrupt_cached_file_is_replaced(tmp_path):
     (tmp_path / "model.bin").write_bytes(b"corrupt")
     path = fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=good_opener)
     assert path.read_bytes() == PAYLOAD
+
+
+def test_stalled_download_raises_fetch_error_and_leaves_nothing(tmp_path):
+    with pytest.raises(fetch.FetchError) as e:
+        fetch.fetch_pinned(
+            URL, GOOD_SHA, "model.bin", opener=lambda url: StalledStream(PAYLOAD)
+        )
+    assert URL in str(e.value)
+    assert "timed out" in str(e.value)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_timeout_while_opening_raises_fetch_error_with_url(tmp_path):
+    def stalled_opener(url):
+        raise TimeoutError("timed out")
+
+    with pytest.raises(fetch.FetchError) as e:
+        fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=stalled_opener)
+    assert URL in str(e.value)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_default_opener_times_out_after_sixty_seconds():
+    default = inspect.signature(fetch.fetch_pinned).parameters["opener"].default
+    assert isinstance(default, functools.partial)
+    assert default.func is urllib.request.urlopen
+    assert default.args == ()
+    assert default.keywords == {"timeout": 60}

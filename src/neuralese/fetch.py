@@ -1,5 +1,6 @@
 """Checksum-pinned downloads into a local cache."""
 
+import functools
 import http.client
 import os
 import urllib.request
@@ -8,6 +9,8 @@ from pathlib import Path
 from neuralese.provenance import sha256_file
 
 _CHUNK = 1 << 20
+_TIMEOUT_SECONDS = 60  # for connecting and for each read, so a stalled download fails
+_DEFAULT_OPENER = functools.partial(urllib.request.urlopen, timeout=_TIMEOUT_SECONDS)
 
 
 class FetchError(RuntimeError):
@@ -22,14 +25,12 @@ def cache_dir() -> Path:
     return path
 
 
-def fetch_pinned(
-    url: str, sha256: str, name: str, *, opener=urllib.request.urlopen
-) -> Path:
+def fetch_pinned(url: str, sha256: str, name: str, *, opener=_DEFAULT_OPENER) -> Path:
     """Return the cached file `name`, downloading `url` first if it is absent or corrupt.
 
     The download streams to `name + ".part"` and is renamed into place only when its
-    SHA-256 equals `sha256`. On a network error or mismatch the partial file is removed
-    and `FetchError` is raised.
+    SHA-256 equals `sha256`. On a network error, a timeout or a mismatch the partial file
+    is removed and `FetchError` is raised.
     """
     target = cache_dir() / name
     if target.is_file() and sha256_file(target) == sha256:
