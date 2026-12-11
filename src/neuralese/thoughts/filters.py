@@ -11,14 +11,11 @@ that is, twice the number of pairs.
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from neuralese.thoughts.examples import Prefixes, first_word
+from neuralese.thoughts.examples import Prefixes
 from neuralese.thoughts.model import LoadedModel, top_next_tokens
+from neuralese.thoughts.names import COMMON_FIRST_WORDS, clean_names_of, first_word, names_in_text  # noqa: F401  (re-exported)
 from neuralese.thoughts.positions import PositionError, phrase_end
 from neuralese.thoughts.questions import Question, fact_names
-
-COMMON_FIRST_WORDS = frozenset(
-    {"the", "a", "an", "new", "saint", "st", "st.", "san", "santa", "los", "las", "la", "le", "el", "de", "of"}
-)
 
 _MAX_EXAMPLES = 3
 
@@ -67,16 +64,6 @@ def _top_is_in(lm: LoadedModel, items: list[tuple[Question, str]], accepted: dic
 
 def _record(funnel: Funnel, name: str, removed: list[str]) -> None:
     funnel.steps.append((name, len(removed), removed[:_MAX_EXAMPLES]))
-
-
-def clean_names_of(names: Iterable[str]) -> list[str]:
-    """The names longer than 2 characters whose first word is not in `COMMON_FIRST_WORDS`; all of them when none is.
-
-    A short name or one that starts with an article or the like ("the US", "US") begins with a token that
-    many other names begin with, so the model's top token being that token says little.
-    """
-    names = list(names)
-    return [name for name in names if len(name) > 2 and first_word(name) not in COMMON_FIRST_WORDS] or names
 
 
 def filter_questions(

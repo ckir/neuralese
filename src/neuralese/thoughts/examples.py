@@ -9,6 +9,7 @@ so a prefix cannot hand over what is being asked, and the two questions of a pai
 
 from dataclasses import dataclass
 
+from neuralese.thoughts.names import first_word
 from neuralese.thoughts.questions import Question
 
 
@@ -18,12 +19,6 @@ class Prefixes:
     step1: str  # goes before Question.step1_prompt
     step2: str  # goes before Question.step2_prompt
     example_uids: tuple[int, ...]
-
-
-def first_word(text: str) -> str:
-    """The first whitespace-separated word of `text`, lower-cased; "" for blank text."""
-    words = text.split()
-    return words[0].lower() if words else ""
 
 
 def _check_shots(shots: int) -> None:
