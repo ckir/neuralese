@@ -289,3 +289,27 @@ def test_capture_rejects_an_empty_prompt(tiny_lm):
 def test_top_next_tokens_rejects_an_empty_prompt(tiny_lm):
     with pytest.raises(ValueError, match="the prompt has no tokens"):
         top_next_tokens(tiny_lm, [P, ""])
+
+
+def test_self_check_fails_when_batched_logits_drift(tiny_lm, monkeypatch):
+    real = model_module._last_logits_batched
+
+    def drifting(lm, prompts):
+        logits = real(lm, prompts).clone()
+        top = logits.argmax(-1, keepdim=True)
+        shifted = logits + 0.5
+        return shifted.scatter(-1, top, logits.gather(-1, top))  # every logit but the top one moves
+
+    # the top token batched and single agree (the real batched run answers it); only the logits differ
+    monkeypatch.setattr(model_module, "top_next_tokens", lambda lm, prompts, **kw: [int(i) for i in real(lm, prompts).argmax(-1)])
+    monkeypatch.setattr(model_module, "_last_logits_batched", drifting)
+    with pytest.raises(AssertionError, match="batched prediction differs from single-prompt prediction"):
+        self_check(tiny_lm)
+
+
+def test_self_check_captures_each_prompt_once(tiny_lm, monkeypatch):
+    calls = []
+    real = model_module.capture
+    monkeypatch.setattr(model_module, "capture", lambda lm, prompt: calls.append(prompt) or real(lm, prompt))
+    self_check(tiny_lm)
+    assert len(calls) == 3 and len(set(calls)) == 3

@@ -289,8 +289,12 @@ def self_check(lm: LoadedModel, prompts: tuple[str, str] = CHECK_PROMPTS) -> lis
     lines.append("ok: reading out the last vector matches the model's own prediction")
 
     longer = first + " " + second
-    singles = [int(capture(lm, prompt).logits_last.argmax()) for prompt in (first, second, longer)]
-    if top_next_tokens(lm, [first, second, longer], batch_size=3) != singles:
+    singles = [a, b, capture(lm, longer)]
+    batched = _last_logits_batched(lm, [first, second, longer])
+    tops = top_next_tokens(lm, [first, second, longer], batch_size=3)
+    if not all(_agree(lm, batched[i], single.logits_last) for i, single in enumerate(singles)) or tops != [
+        int(single.logits_last.argmax()) for single in singles
+    ]:
         raise AssertionError("batched prediction differs from single-prompt prediction")
     lines.append("ok: batched predictions match single-prompt predictions")
     return lines
