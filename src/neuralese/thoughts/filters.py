@@ -11,7 +11,7 @@ that is, twice the number of pairs.
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from neuralese.thoughts.examples import Prefixes
+from neuralese.thoughts.examples import Prefixes, first_word
 from neuralese.thoughts.model import LoadedModel, top_next_tokens
 from neuralese.thoughts.positions import PositionError, phrase_end
 from neuralese.thoughts.questions import Question, fact_names
@@ -21,7 +21,6 @@ COMMON_FIRST_WORDS = frozenset(
 )
 
 _MAX_EXAMPLES = 3
-_SHORT_NAME = 3  # with `ignore_short_names`, a name of this many characters or fewer is left out
 
 
 @dataclass
@@ -70,10 +69,14 @@ def _record(funnel: Funnel, name: str, removed: list[str]) -> None:
     funnel.steps.append((name, len(removed), removed[:_MAX_EXAMPLES]))
 
 
-def _without_short_names(names: Iterable[str]) -> list[str]:
-    """The names longer than `_SHORT_NAME` characters; all of them when none is."""
+def clean_names_of(names: Iterable[str]) -> list[str]:
+    """The names longer than 2 characters whose first word is not in `COMMON_FIRST_WORDS`; all of them when none is.
+
+    A short name or one that starts with an article or the like ("the US", "US") begins with a token that
+    many other names begin with, so the model's top token being that token says little.
+    """
     names = list(names)
-    return [name for name in names if len(name) > _SHORT_NAME] or names
+    return [name for name in names if len(name) > 2 and first_word(name) not in COMMON_FIRST_WORDS] or names
 
 
 def filter_questions(
@@ -81,7 +84,7 @@ def filter_questions(
     questions: list[Question],
     *,
     prefixes: dict[int, Prefixes] | None = None,
-    ignore_short_names: bool = False,
+    clean_names: bool = False,
 ) -> tuple[list[Question], Funnel]:
     """Keep the questions whose fact the model demonstrably knows, step by step.
 
@@ -94,8 +97,9 @@ def filter_questions(
 
     With `prefixes` (even an empty mapping) a first step `no_examples` removes the questions that have
     no entry, and the model is given each entry's prefix before the matching prompt; `fact_in_prompt`
-    and `position` still look at the bare prompt. With `ignore_short_names`, the names accepted at a
-    step are cut to those longer than 3 characters, unless that would leave none.
+    and `position` look at the two-step prompt with its prefix in front of it, since that is the text
+    the model reads. With `clean_names`, the answer aliases and the names of the fact that count as right
+    are cut to `clean_names_of` them.
     """
     funnel = Funnel(start=len(questions), steps=[])
     alive = list(questions)
@@ -104,7 +108,10 @@ def filter_questions(
         _record(funnel, "no_examples", [q.prompt for q in alive if q.uid not in prefixes])
         alive = [q for q in alive if q.uid in prefixes]
 
-    stated = [q.fact.lower() in q.prompt.lower() for q in alive]
+    def asked(q: Question, prompt: str, field: str) -> str:
+        return prompt if prefixes is None else getattr(prefixes[q.uid], field) + prompt
+
+    stated = [q.fact.lower() in asked(q, q.prompt, "two_step").lower() for q in alive]
     _record(funnel, "fact_in_prompt", [q.prompt for q, gone in zip(alive, stated, strict=True) if gone])
     alive = [q for q, gone in zip(alive, stated, strict=True) if not gone]
 
@@ -112,7 +119,7 @@ def filter_questions(
     unplaced = []
     for q in alive:
         try:
-            phrase_end(lm, q.prompt, q.phrase)
+            phrase_end(lm, asked(q, q.prompt, "two_step"), q.phrase)
         except PositionError:
             unplaced.append(q)
         else:
@@ -120,12 +127,9 @@ def filter_questions(
     alive = placed
     _record(funnel, "position", [q.prompt for q in unplaced])
 
-    names = _without_short_names if ignore_short_names else list
+    names = clean_names_of if clean_names else list
     answers = {q.uid: first_tokens(lm, names(q.answer_aliases)) for q in alive}
     facts = {q.uid: first_tokens(lm, names(fact_names(q))) for q in alive}
-
-    def asked(q: Question, prompt: str, field: str) -> str:
-        return prompt if prefixes is None else getattr(prefixes[q.uid], field) + prompt
 
     for name, text_of, accepted in (
         ("two_step_wrong", lambda q: asked(q, q.prompt, "two_step"), answers),
@@ -144,21 +148,23 @@ def _first_word(q: Question) -> str:
 
 
 def filter_pairs(
-    lm: LoadedModel, pairs: list[tuple[Question, Question]]
+    lm: LoadedModel, pairs: list[tuple[Question, Question]], *, clean_names: bool = False
 ) -> tuple[list[tuple[Question, Question]], Funnel]:
     """Keep the pairs usable for swap experiments, step by step.
 
     The steps, each on the survivors of the one before: `common_first_word` (either fact's first word,
     lower-cased, is in `COMMON_FIRST_WORDS`), `same_fact_token` (the two facts' first tokens intersect),
     `same_answer_token` (likewise for the answers' aliases). The funnel counts pairs; a floor counts
-    the questions in the surviving pairs, twice the number of pairs.
+    the questions in the surviving pairs, twice the number of pairs. With `clean_names` the names
+    compared in the last two steps are cut to `clean_names_of` them, on both sides.
     """
     funnel = Funnel(start=len(pairs), steps=[])
     alive = list(pairs)
+    names = clean_names_of if clean_names else list
     rules = (
         ("common_first_word", lambda a, b: _first_word(a) in COMMON_FIRST_WORDS or _first_word(b) in COMMON_FIRST_WORDS),
-        ("same_fact_token", lambda a, b: bool(first_tokens(lm, fact_names(a)) & first_tokens(lm, fact_names(b)))),
-        ("same_answer_token", lambda a, b: bool(first_tokens(lm, a.answer_aliases) & first_tokens(lm, b.answer_aliases))),
+        ("same_fact_token", lambda a, b: bool(first_tokens(lm, names(fact_names(a))) & first_tokens(lm, names(fact_names(b))))),
+        ("same_answer_token", lambda a, b: bool(first_tokens(lm, names(a.answer_aliases)) & first_tokens(lm, names(b.answer_aliases)))),
     )
     for name, removes in rules:
         flags = [removes(*pair) for pair in alive]
