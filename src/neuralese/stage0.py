@@ -7,6 +7,7 @@ process that dies mid-run still leaves the phases before it and shows which one 
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from collections import Counter
@@ -19,7 +20,7 @@ from transformers.utils.hub import snapshot_download
 from neuralese import fetch, pins
 from neuralese.fetch import fetch_pinned
 from neuralese.provenance import code_version, library_versions, sha256_file
-from neuralese.thoughts.examples import build_prefixes
+from neuralese.thoughts.examples import build_prefixes, category_examples
 from neuralese.thoughts.filters import filter_pairs, filter_questions
 from neuralese.thoughts.model import (
     LoadedModel,
@@ -179,28 +180,32 @@ def count(
     pool: list[Question] | None = None,
     shard: tuple[int, int] | None = None,
     filter_only: bool = False,
+    sample: int | None = None,
 ) -> dict:
     """How many of `questions` survive both filters: filter the questions, pair the survivors, filter the pairs.
 
     A survivor is a question in a surviving pair, so the count is twice the number of pairs.
     Phases "filter" (the question filters) and "pair" (pairing and the pair filters).
 
-    With `examples` > 0 each question is given that many solved examples from `pool` (default: `questions`)
-    before its prompts, and names of 3 characters or fewer are ignored where a longer one exists.
+    With `examples` > 0 each category gets one fixed set of that many solved examples from `pool` (default:
+    `questions`), put before the prompts of every question of the category that shares nothing with them,
+    and the clean-name rule (`clean_names_of`) is applied to the answers and facts in both filters.
     With `shard` = (i, k) only the questions at positions p of `questions` with p % k == i are filtered;
-    their examples are chosen before the cut, so they do not depend on k. With `filter_only` there is no
-    pairing: `pairs`, `survivors`, `survival_rate` and the pair funnel are null and there is no "pair" phase.
+    their examples do not depend on k. With `filter_only` there is no pairing: `pairs`, `survivors`,
+    `survival_rate` and the pair funnel are null and there is no "pair" phase.
+    `sample` is only recorded in the result, as the number of questions that was asked for (None: all).
     """
     if shard is not None and not 0 <= shard[0] < shard[1]:
         raise ValueError(f"shard must be (i, k) with 0 <= i < k, got {shard}")
+    examples_pool = questions if pool is None else pool
     with log.phase("filter"):
         prefixes = None
         if examples:
-            prefixes = build_prefixes(questions, questions if pool is None else pool, shots=examples, seed=seed)
+            prefixes = build_prefixes(questions, examples_pool, shots=examples)
         if shard is not None:
             index, parts = shard
             questions = [q for position, q in enumerate(questions) if position % parts == index]
-        kept, question_funnel = filter_questions(lm, questions, prefixes=prefixes, ignore_short_names=bool(examples))
+        kept, question_funnel = filter_questions(lm, questions, prefixes=prefixes, clean_names=bool(examples))
     result: dict = {
         "model": lm.model_id,
         "revision": lm.revision,
@@ -213,7 +218,7 @@ def count(
         seconds = log.seconds("filter")
     else:
         with log.phase("pair"):
-            pairs, pair_funnel = filter_pairs(lm, make_pairs(kept, seed=seed))
+            pairs, pair_funnel = filter_pairs(lm, make_pairs(kept, seed=seed), clean_names=bool(examples))
         survivors = 2 * len(pairs)
         result |= {
             "survivors": survivors,
@@ -228,6 +233,13 @@ def count(
         "question_funnel": question_funnel.steps,
         "seconds": round(seconds, 3),
         "examples": examples,
+        "sample": sample,
+        "clean_names": bool(examples),
+        "example_uids": {
+            category: [e.uid for e in chosen] for category, chosen in category_examples(examples_pool, shots=examples).items()
+        }
+        if examples
+        else {},
         "shard": None if shard is None else f"{shard[0]}/{shard[1]}",
         "kept_uids": sorted(q.uid for q in kept),
         "code_version": code_version(),
@@ -308,11 +320,7 @@ def run_measure(args: argparse.Namespace) -> int:
 def _rejected_count_options(args: argparse.Namespace) -> str | None:
     """Why the options of `stage0 count` cannot go together, or None when they can."""
     if args.final_test:
-        clashing = [
-            name
-            for name, given in (("--examples", args.examples), ("--shard", args.shard), ("--filter-only", args.filter_only))
-            if given
-        ]
+        clashing = [name for name, given in (("--shard", args.shard), ("--filter-only", args.filter_only)) if given]
         if clashing:
             return f"--final-test cannot be combined with {', '.join(clashing)}"
     if args.shard is not None and not args.filter_only:
@@ -337,8 +345,9 @@ def run_count(args: argparse.Namespace) -> int:
         with log.phase("download"):
             path = fetch_pinned(pins.TWOHOP_URL, pins.TWOHOP_SHA256, "TwoHopFact.csv")
             _download_model(args.model)
-            # only the final test may read the test questions
+            # only the final test may read the test questions; the examples never come from them
             questions = load_questions(path, allow_test=True) if args.final_test else load_questions(path)
+            pool = load_questions(path) if args.final_test and args.examples else questions
             chosen = sample(questions, len(questions) if args.sample is None else args.sample)
         with log.phase("load"):
             lm = load_model(args.model, args.format, device=args.device)
@@ -347,9 +356,10 @@ def run_count(args: argparse.Namespace) -> int:
             chosen,
             log,
             examples=args.examples or 0,
-            pool=questions,
+            pool=pool,
             shard=args.shard,
             filter_only=args.filter_only,
+            sample=None if args.final_test else args.sample,
         )
         result["questions_sha256"] = sha256_file(path)
     except Exception as error:
@@ -364,7 +374,7 @@ def run_count(args: argparse.Namespace) -> int:
 # --- pair: merge the shards of a filter-only count -----------------------------------------------
 
 # What the shards' results must agree on for their questions to be pairable as one sample.
-_AGREED_FIELDS = ("model", "revision", "number_format", "seed", "examples", "questions_sha256")
+_AGREED_FIELDS = ("model", "revision", "number_format", "seed", "examples", "sample", "example_uids", "questions_sha256")
 
 
 class PairInputError(Exception):
@@ -372,7 +382,7 @@ class PairInputError(Exception):
 
 
 def _read_shard_results(paths: list[str]) -> list[dict]:
-    """The result of each file, checked to agree on `_AGREED_FIELDS` and to be distinct shards."""
+    """The result of each file, checked to agree on `_AGREED_FIELDS` and to be exactly the shards 0..K-1 of one K."""
     results = []
     for path in paths:
         try:
@@ -390,11 +400,32 @@ def _read_shard_results(paths: list[str]) -> list[dict]:
         if any(value != values[0] for value in values):
             shown = ", ".join(f"{path}: {value!r}" for path, value in zip(paths, values, strict=True))
             raise PairInputError(f"the inputs differ in {field} ({shown})")
-    shards = [result["shard"] for result in results]
+    _check_shard_set([result["shard"] for result in results])
+    return results
+
+
+def _check_shard_set(shards: list) -> None:
+    """The shard values `I/K` of the inputs must be each of 0/K..K-1/K once; an input without a shard stands alone."""
+    if None in shards:
+        if len(shards) > 1:
+            raise PairInputError("an input made without --shard cannot be merged with other inputs; give it alone")
+        return
+    parsed = []
+    for shard in shards:
+        match = re.fullmatch(r"(\d+)/(\d+)", shard) if isinstance(shard, str) else None
+        if match is None or not int(match[1]) < int(match[2]):
+            raise PairInputError(f"the shard {shard!r} is not of the form I/K with I below K")
+        parsed.append((int(match[1]), int(match[2])))
     for shard in shards:
         if shards.count(shard) > 1:
             raise PairInputError(f"the shard {shard!r} appears more than once among the inputs")
-    return results
+    counts = sorted({parts for _, parts in parsed})
+    if len(counts) > 1:
+        raise PairInputError(f"the inputs have different shard counts ({', '.join(shards)}): all must be shards of one K")
+    parts = counts[0]
+    missing = [f"{index}/{parts}" for index in range(parts) if (index, parts) not in parsed]
+    if missing:
+        raise PairInputError(f"the inputs are not all {parts} shards: missing {', '.join(missing)}")
 
 
 def _merged_question_funnel(results: list[dict]) -> list[list]:
@@ -417,6 +448,7 @@ def run_pair(args: argparse.Namespace) -> int:
         print(f"stage0 pair: {error}", file=sys.stderr)
         return 1
     agreed = {field: results[0][field] for field in _AGREED_FIELDS}
+    clean_names = agreed["examples"] > 0
     uids = sorted(uid for result in results for uid in result["kept_uids"])
     log = PhaseLog(_phase_log_path(out))
     try:
@@ -431,7 +463,7 @@ def run_pair(args: argparse.Namespace) -> int:
         with log.phase("load"):
             lm = load_model(args.model, args.format, device=args.device)
         with log.phase("pair"):
-            pairs, pair_funnel = filter_pairs(lm, make_pairs([by_uid[uid] for uid in uids], seed=agreed["seed"]))
+            pairs, pair_funnel = filter_pairs(lm, make_pairs([by_uid[uid] for uid in uids], seed=agreed["seed"]), clean_names=clean_names)
     except Exception as error:
         print(f"stage0 pair failed in phase {log.failed_phase}: {_error_text(error)}", file=sys.stderr)
         return 1
@@ -439,6 +471,7 @@ def run_pair(args: argparse.Namespace) -> int:
     sample_size = sum(result["sample_size"] for result in results)
     result = {
         **agreed,
+        "clean_names": clean_names,
         "sample_size": sample_size,
         "kept": len(uids),
         "question_funnel": question_funnel,

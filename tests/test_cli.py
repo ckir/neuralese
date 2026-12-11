@@ -35,6 +35,12 @@ def test_cli_count_has_the_options_for_examples_and_shards():
     assert (args.examples, args.shard, args.filter_only) == (3, (2, 5), True)
 
 
+def test_cli_count_parses_final_test_together_with_examples():
+    parser, _ = cli._build_parser()
+    args = parser.parse_args(["stage0", "count", "--model", "pythia", "--format", "float32", "--out", "x.json", "--final-test", "--examples", "3"])
+    assert (args.final_test, args.examples, args.sample) == (True, 3, None)
+
+
 def test_cli_count_rejects_a_bad_examples_or_shard_value(capsys):
     import pytest
 

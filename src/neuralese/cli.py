@@ -58,7 +58,7 @@ def _build_parser() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
     count.add_argument("--sample", type=_positive_int, help="questions to draw (required unless --final-test)")
     count.add_argument("--out", required=True, help="where the JSON result goes; the phase log goes beside it")
     count.add_argument("--final-test", action="store_true", help="use the test questions, once")
-    count.add_argument("--examples", type=_positive_int, help="put this many solved examples before each prompt")
+    count.add_argument("--examples", type=_positive_int, help="put this many solved examples of the category before each prompt (one fixed set per category; with --final-test they come from the non-test questions)")
     count.add_argument("--shard", type=_shard, help="I/K: only the questions at positions p of the sample with p %% K == I (needs --filter-only)")
     count.add_argument("--filter-only", action="store_true", help="filter the questions and stop: no pairing")
     count.set_defaults(handler="run_count")
