@@ -179,6 +179,8 @@ def capture(lm: LoadedModel, prompt: str) -> Capture:
         seen[index + 1] = output[0].detach().clone()
 
     input_ids, offsets = _encode(lm, prompt)
+    if input_ids.shape[1] == 0:
+        raise ValueError("the prompt has no tokens")
     lm.model.eval()
     with torch.no_grad(), _hooks(lm, on_input, on_output):
         logits = lm.model(input_ids=input_ids, use_cache=False).logits
@@ -231,6 +233,8 @@ def _last_logits_batched(lm: LoadedModel, prompts: list[str]) -> torch.Tensor:
     lm.model.eval()
     enc = lm.tokenizer(prompts, padding=True, padding_side="left", return_tensors="pt")
     mask = enc["attention_mask"].to(lm.model.device)
+    if (mask.sum(-1) == 0).any():
+        raise ValueError("the prompt has no tokens")
     # padding shifts where each prompt starts; positions must still count from the prompt's first token
     positions = (mask.cumsum(-1) - 1).clamp(min=0)
     with torch.no_grad():
@@ -258,7 +262,7 @@ def _agree(lm: LoadedModel, got: torch.Tensor, want: torch.Tensor) -> bool:
 
 
 def self_check(lm: LoadedModel, prompts: tuple[str, str] = CHECK_PROMPTS) -> list[str]:
-    """End-to-end check of capture, replacement and read-out; raises AssertionError naming the failed check."""
+    """End-to-end check of capture, replacement, read-out and batched prediction; raises AssertionError naming the failed check."""
     first, second = prompts
     a, b = capture(lm, first), capture(lm, second)
     last = len(a.input_ids) - 1
@@ -283,4 +287,10 @@ def self_check(lm: LoadedModel, prompts: tuple[str, str] = CHECK_PROMPTS) -> lis
     if not _agree(lm, read_out(lm, a.vectors[-1, -1]), a.logits_last):
         raise AssertionError("read out the last vector: it does not match the model's own prediction")
     lines.append("ok: reading out the last vector matches the model's own prediction")
+
+    longer = first + " " + second
+    singles = [int(capture(lm, prompt).logits_last.argmax()) for prompt in (first, second, longer)]
+    if top_next_tokens(lm, [first, second, longer], batch_size=3) != singles:
+        raise AssertionError("batched prediction differs from single-prompt prediction")
+    lines.append("ok: batched predictions match single-prompt predictions")
     return lines

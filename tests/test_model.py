@@ -175,7 +175,7 @@ def test_load_gives_a_tokenizer_without_padding_the_end_of_text_token(monkeypatc
 
 
 def test_self_check_passes_on_tiny_models(tiny_lm):
-    assert len(self_check(tiny_lm)) == 3 and all(l.startswith("ok:") for l in self_check(tiny_lm))
+    assert len(self_check(tiny_lm)) == 4 and all(l.startswith("ok:") for l in self_check(tiny_lm))
 
 
 def test_self_check_names_a_broken_step(tiny_lm, monkeypatch):
@@ -268,3 +268,24 @@ def test_gpu_report_on_cuda_reads_name_and_peak(monkeypatch, tiny_lm):
     monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda: 3 * 2**20)
     on_gpu = dataclasses.replace(tiny_lm, device="cuda")
     assert gpu_report(on_gpu) == {"device": "cuda", "gpu": "Fake GPU 0", "gpu_peak_mb": 3.0}
+
+
+def test_self_check_reports_batched_agreement(tiny_lm):
+    assert self_check(tiny_lm)[-1] == "ok: batched predictions match single-prompt predictions"
+
+
+def test_self_check_fails_when_batching_disagrees(tiny_lm, monkeypatch):
+    monkeypatch.setattr(model_module, "top_next_tokens", lambda lm, prompts, **kw: [-1] * len(prompts))
+    with pytest.raises(AssertionError, match="batched prediction differs from single-prompt prediction"):
+        self_check(tiny_lm)
+
+
+def test_capture_rejects_an_empty_prompt(tiny_lm):
+    # the tiny tokenizer adds no start token, so an empty prompt has no tokens
+    with pytest.raises(ValueError, match="the prompt has no tokens"):
+        capture(tiny_lm, "")
+
+
+def test_top_next_tokens_rejects_an_empty_prompt(tiny_lm):
+    with pytest.raises(ValueError, match="the prompt has no tokens"):
+        top_next_tokens(tiny_lm, [P, ""])
