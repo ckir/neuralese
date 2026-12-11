@@ -1,3 +1,4 @@
+import dataclasses
 import random
 
 import pytest
@@ -247,3 +248,34 @@ def test_shots_below_one_is_an_error():
 def test_no_questions_gives_an_empty_dict():
     assert build_prefixes([], [make(1)]) == {}
     assert category_examples([]) == {}
+
+
+def with_aliases(q, *aliases):
+    return dataclasses.replace(q, answer_aliases=(q.answer, *aliases))
+
+
+def test_question_whose_alias_starts_like_an_example_answer_gets_no_entry():
+    pool = [make(1, answer="Republic of Ireland"), make(2), make(3)]
+    plain = make(8, answer="Congo")
+    by_alias = with_aliases(make(9, answer="Congo"), "Republic of the Congo")
+    entries = build_prefixes([plain, by_alias], pool, shots=3)
+    assert list(entries) == [8]  # same first word as the example answer "Republic of Ireland" through an alias only
+    assert entries[8].example_uids == (1, 2, 3)
+
+
+def test_question_whose_fact_name_starts_like_an_example_fact_gets_no_entry():
+    # the last word of the fact "Charlotte Smith" is a name of it, and starts like the example's fact "Smith Jones"
+    pool = [make(1, fact="Smith Jones"), make(2), make(3)]
+    plain = make(8, fact="Charlotte Brown")
+    by_last_word = make(9, fact="Charlotte Smith")
+    assert list(build_prefixes([plain, by_last_word], pool, shots=3)) == [8]
+
+
+def test_a_question_that_shares_a_first_word_through_an_alias_is_not_taken_as_an_example():
+    # uid 2 comes after uid 1, whose answer starts "Zed", and has an alias that starts "Zed": it is passed over
+    second = with_aliases(make(2, answer="Ans2"), "Zed Alias")
+    pool = [make(1, answer="Zed Land"), second, make(3), make(4)]
+    assert [e.uid for e in category_examples(pool, shots=3)["books"]] == [1, 3, 4]
+    # a name that clean_names_of drops (here a single generic word) is not compared
+    generic = with_aliases(make(2, answer="Ans2"), "City")
+    assert [e.uid for e in category_examples([make(1, answer="City Hall"), generic, make(3)], shots=3)["books"]] == [1, 2, 3]

@@ -3,14 +3,15 @@
 Each category has one fixed set of examples, taken from the training questions only, and every
 question of the category gets the same set, in three prefixes (before the two-step prompt, the
 first-step prompt and the second-step prompt). A question that shares its uid, middle fact, answer,
-the first word of its answer or the first word of its fact with one of the examples gets no prefix,
+the first word of its answer or of its fact, or the first word of any clean name of its answer aliases or
+of its fact, with one of the examples gets no prefix,
 so a prefix cannot hand over what is being asked, and the two questions of a pair see the same text.
 """
 
 from dataclasses import dataclass
 
-from neuralese.thoughts.names import first_word
-from neuralese.thoughts.questions import Question
+from neuralese.thoughts.names import clean_names_of, first_word
+from neuralese.thoughts.questions import Question, fact_names
 
 
 @dataclass(frozen=True)
@@ -27,13 +28,20 @@ def _check_shots(shots: int) -> None:
 
 
 def _shares_with(q: Question, e: Question) -> bool:
-    """Is `e` the question `q`, or does it share a middle fact, an answer or a first word of either with it."""
+    """Is `e` the question `q`, or does it share a middle fact, an answer or a first word of either with it.
+
+    Answers are compared with answers and facts with facts, by first word: that of `q`'s answer and of
+    each clean name (`clean_names_of`) of its answer aliases against that of `e`'s answer, that of `q`'s
+    fact and of each clean name of the fact (`fact_names`) against that of `e`'s fact.
+    """
     return (
         q.uid == e.uid
         or q.fact_id == e.fact_id
         or q.answer == e.answer
         or first_word(q.answer) == first_word(e.answer)
         or first_word(q.fact) == first_word(e.fact)
+        or any(first_word(name) == first_word(e.answer) for name in clean_names_of(q.answer_aliases))
+        or any(first_word(name) == first_word(e.fact) for name in clean_names_of(fact_names(q)))
     )
 
 
