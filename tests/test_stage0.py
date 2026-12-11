@@ -517,6 +517,12 @@ NEW_COUNT_KEYS = {
     "device",
     "gpu",
     "gpu_peak_mb",
+    "predictions",
+    "pair_uids",
+    "survivors_by_category",
+    "survivors_by_relation",
+    "survivors_detector_holdout_by_relation",
+    "kept_by_category",
 }
 QUESTION_STEPS = ["fact_in_prompt", "position", "two_step_wrong", "step1_wrong", "step2_wrong"]
 PAIR_STEPS = ["common_first_word", "same_fact_token", "same_answer_token"]
@@ -605,7 +611,7 @@ def test_count_with_examples_uses_category_prefixes_and_clean_names(tiny_lm, mon
     monkeypatch.setattr(stage0, "filter_pairs", lambda lm, ps, **kw: paired.append(kw) or real_pairs(lm, ps, **kw))
     result = count(tiny_lm, questions, PhaseLog(tmp_path / "p.jsonl"), seed=3, examples=1, pool=questions)
     assert built == [(questions, questions, {"shots": 1})]  # no seed
-    assert [sorted(kw) for kw in filtered] == [["clean_names", "prefixes"]] and filtered[0]["clean_names"] is True
+    assert [sorted(kw) for kw in filtered] == [["clean_names", "predictions", "prefixes"]] and filtered[0]["clean_names"] is True
     assert paired == [{"clean_names": True}]
     assert result["examples"] == 1 and result["seed"] == 3
     # the model is asked the same prefix before every question of the category, in the sample's order;
@@ -630,7 +636,8 @@ def test_count_without_examples_asks_for_neither_prefixes_nor_clean_names(tiny_l
     monkeypatch.setattr(stage0, "filter_questions", lambda lm, qs, **kw: filtered.append(kw) or real_questions(lm, qs, **kw))
     monkeypatch.setattr(stage0, "filter_pairs", lambda lm, ps, **kw: paired.append(kw) or real_pairs(lm, ps, **kw))
     result = count(tiny_lm, questions, PhaseLog(tmp_path / "p.jsonl"))
-    assert filtered == [{"prefixes": None, "clean_names": False}] and paired == [{"clean_names": False}]
+    assert [sorted(kw) for kw in filtered] == [["clean_names", "predictions", "prefixes"]]
+    assert filtered[0]["prefixes"] is None and filtered[0]["clean_names"] is False and paired == [{"clean_names": False}]
     assert (result["clean_names"], result["example_uids"], result["sample"]) == (False, {}, None)
 
 
@@ -1177,3 +1184,91 @@ def test_measure_result_without_a_loaded_model_has_empty_gpu_values(monkeypatch,
     monkeypatch.setattr(stage0, "load_model", unavailable)
     result = measure("qwen", "float32", PROMPTS, PhaseLog(tmp_path / "p.jsonl"))
     assert (result["device"], result["gpu"], result["gpu_peak_mb"]) == (None, None, None)
+
+
+# --- what a count records so that it never has to be run again --------------------------------
+
+
+def question_ids_by_relation(questions):
+    """Relations and holdout flags chosen so that sorting and the holdout restriction show: 0 and 1 "zeta", 2 and 3 "alpha"; 0 and 2 holdout."""
+    return [
+        dataclasses.replace(q, relation="zeta" if q.uid < 2 else "alpha", detector_holdout=q.uid in (0, 2))
+        for q in questions
+    ]
+
+
+def test_count_records_predictions_pairs_and_breakdowns(tiny_lm, monkeypatch, tmp_path):
+    questions = question_ids_by_relation(novel_questions())
+    category = questions[0].category
+    install_known(monkeypatch, tiny_lm, questions, {0, 1, 2, 3})
+    result = count(tiny_lm, questions, PhaseLog(tmp_path / "p.jsonl"))
+    # every prompt that ran, under the uid as a string, as [token id, token text]
+    assert sorted(result["predictions"]) == ["0", "1", "2", "3"]
+    for uid, q in enumerate(questions):
+        assert result["predictions"][str(uid)] == {
+            "two_step": [token_of(tiny_lm, ANSWERS[uid]), ANSWERS[uid]],
+            "step1": [token_of(tiny_lm, FACTS[uid]), FACTS[uid]],
+            "step2": [token_of(tiny_lm, ANSWERS[uid]), ANSWERS[uid]],
+        }
+    # the surviving pairs, in pair order
+    assert result["pair_uids"] == [[a.uid, b.uid] for a, b in make_pairs(questions, seed=0)]
+    assert len(result["pair_uids"]) == 2 and sorted(u for pair in result["pair_uids"] for u in pair) == [0, 1, 2, 3]
+    assert result["survivors_by_category"] == {category: 4}
+    assert result["survivors_by_relation"] == {"alpha": 2, "zeta": 2} and list(result["survivors_by_relation"]) == ["alpha", "zeta"]
+    assert result["survivors_detector_holdout_by_relation"] == {"alpha": 1, "zeta": 1}
+    assert result["kept_by_category"] == {category: 4}
+    json.dumps(result)
+
+
+def test_count_breakdowns_cover_survivors_and_kept_separately(tiny_lm, monkeypatch, tmp_path):
+    # three questions pass the question filters, one pair survives: kept counts three, the survivors two
+    questions = question_ids_by_relation(novel_questions())
+    install_known(monkeypatch, tiny_lm, questions, {0, 1, 2})
+    result = count(tiny_lm, questions, PhaseLog(tmp_path / "p.jsonl"))
+    assert result["kept_by_category"] == {questions[0].category: 3} and result["survivors"] == 2
+    assert sum(result["survivors_by_relation"].values()) == 2 and sum(result["survivors_by_category"].values()) == 2
+    assert len(result["pair_uids"]) == 1
+    # the fourth question failed at the first prompt: it has that prediction only, and it is not the answer
+    assert list(result["predictions"]["3"]) == ["two_step"]
+    # nothing survives: empty mappings and lists, not null
+    install_known(monkeypatch, tiny_lm, questions, set())
+    empty = count(tiny_lm, questions, PhaseLog(tmp_path / "q.jsonl"))
+    assert empty["pair_uids"] == [] and empty["survivors_by_category"] == {} and empty["survivors_by_relation"] == {}
+    assert empty["survivors_detector_holdout_by_relation"] == {} and empty["kept_by_category"] == {}
+    assert sorted(empty["predictions"]) == ["0", "1", "2", "3"]
+
+
+def test_count_records_predictions_with_examples_too(tiny_lm, monkeypatch, tmp_path):
+    questions = novel_questions()
+    q0 = questions[0]
+    prefix_two = f"{q0.prompt} cat.\n"
+    table = {prefix_two + q.prompt: token_of(tiny_lm, ANSWERS[q.uid]) for q in questions[1:]}
+    install_table(monkeypatch, tiny_lm, table)
+    result = count(tiny_lm, questions, PhaseLog(tmp_path / "p.jsonl"), examples=1, pool=questions)
+    # question 0 is the example and has no entry, so no prompt of it ran; the others ran at least the first
+    assert sorted(result["predictions"]) == ["1", "2", "3"]
+    assert result["predictions"]["1"]["two_step"] == [token_of(tiny_lm, ANSWERS[1]), ANSWERS[1]]
+
+
+def test_final_test_result_keeps_predictions_and_breakdowns(novel, tmp_path, capsys):
+    out = tmp_path / "final.json"
+    assert run(capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out))[0] == 0
+    result = read(out)
+    category = novel.questions[0].category
+    assert "survivors_by_split" not in result  # the one key the final test still leaves out
+    assert sorted(result["predictions"]) == ["0", "1", "2", "3"]
+    assert len(result["pair_uids"]) == 2
+    assert result["survivors_by_category"] == {category: 4} and result["kept_by_category"] == {category: 4}
+    assert sum(result["survivors_by_relation"].values()) == 4
+    assert set(result["survivors_detector_holdout_by_relation"]) <= set(result["survivors_by_relation"])
+
+
+def test_filter_only_has_null_pair_breakdowns(novel, tmp_path, capsys):
+    out = tmp_path / "f.json"
+    assert run(capsys, "count", "--model", "pythia", "--format", "float32", "--sample", "4", "--filter-only", "--out", str(out))[0] == 0
+    result = read(out)
+    for key in ("pair_uids", "survivors_by_category", "survivors_by_relation", "survivors_detector_holdout_by_relation"):
+        assert key in result and result[key] is None
+    # what the question filters saw is still recorded
+    assert sorted(result["predictions"]) == ["0", "1", "2", "3"]
+    assert result["kept_by_category"] == {novel.questions[0].category: 4}

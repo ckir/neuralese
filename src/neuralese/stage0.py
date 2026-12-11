@@ -170,6 +170,12 @@ def _survivors_by_split(pairs: list[tuple[Question, Question]]) -> dict[str, int
     return {split: counts[split] for split in sorted(counts)}
 
 
+def _breakdown(questions: list[Question], key) -> dict[str, int]:
+    """How many of `questions` have each value of `key(question)`, sorted by value."""
+    counts = Counter(key(q) for q in questions)
+    return {value: counts[value] for value in sorted(counts)}
+
+
 def count(
     lm: LoadedModel,
     questions: list[Question],
@@ -194,6 +200,13 @@ def count(
     their examples do not depend on k. With `filter_only` there is no pairing: `pairs`, `survivors`,
     `survival_rate` and the pair funnel are null and there is no "pair" phase.
     `sample` is only recorded in the result, as the number of questions that was asked for (None: all).
+
+    The result records enough to re-check it without running it again: `predictions` (uid as a string ->
+    field "two_step", "step1" or "step2" -> [token id, token text], for every prompt that ran),
+    `kept_by_category` (the questions after the question filters), and, unless `filter_only` (then null),
+    `pair_uids` (the surviving pairs, in pair order) and `survivors_by_category`, `survivors_by_relation`
+    and `survivors_detector_holdout_by_relation` (over the questions in surviving pairs, the last one only
+    those with `detector_holdout`), each a mapping sorted by name.
     """
     if shard is not None and not 0 <= shard[0] < shard[1]:
         raise ValueError(f"shard must be (i, k) with 0 <= i < k, got {shard}")
@@ -205,7 +218,10 @@ def count(
         if shard is not None:
             index, parts = shard
             questions = [q for position, q in enumerate(questions) if position % parts == index]
-        kept, question_funnel = filter_questions(lm, questions, prefixes=prefixes, clean_names=bool(examples))
+        predictions: dict = {}
+        kept, question_funnel = filter_questions(
+            lm, questions, prefixes=prefixes, clean_names=bool(examples), predictions=predictions
+        )
     result: dict = {
         "model": lm.model_id,
         "revision": lm.revision,
@@ -214,18 +230,35 @@ def count(
         "sample_size": len(questions),
     }
     if filter_only:
-        result |= {"pairs": None, "survivors": None, "survival_rate": None, "pair_funnel_text": None, "pair_funnel": None}
+        result |= {
+            "pairs": None,
+            "survivors": None,
+            "survival_rate": None,
+            "pair_funnel_text": None,
+            "pair_funnel": None,
+            "pair_uids": None,
+            "survivors_by_category": None,
+            "survivors_by_relation": None,
+            "survivors_detector_holdout_by_relation": None,
+        }
         seconds = log.seconds("filter")
     else:
         with log.phase("pair"):
             pairs, pair_funnel = filter_pairs(lm, make_pairs(kept, seed=seed), clean_names=bool(examples))
         survivors = 2 * len(pairs)
+        in_pairs = [q for pair in pairs for q in pair]
         result |= {
             "survivors": survivors,
             "survival_rate": survivors / len(questions) if questions else 0.0,
             "survivors_by_split": _survivors_by_split(pairs),
             "pair_funnel_text": pair_funnel.render(),
             "pair_funnel": pair_funnel.steps,
+            "pair_uids": [[a.uid, b.uid] for a, b in pairs],
+            "survivors_by_category": _breakdown(in_pairs, lambda q: q.category),
+            "survivors_by_relation": _breakdown(in_pairs, lambda q: q.relation),
+            "survivors_detector_holdout_by_relation": _breakdown(
+                [q for q in in_pairs if q.detector_holdout], lambda q: q.relation
+            ),
         }
         seconds = log.seconds("filter") + log.seconds("pair")
     result |= {
@@ -242,6 +275,8 @@ def count(
         else {},
         "shard": None if shard is None else f"{shard[0]}/{shard[1]}",
         "kept_uids": sorted(q.uid for q in kept),
+        "kept_by_category": _breakdown(kept, lambda q: q.category),
+        "predictions": {str(uid): predictions[uid] for uid in sorted(predictions)},
         "code_version": code_version(),
         "library_versions": library_versions(),
     }
