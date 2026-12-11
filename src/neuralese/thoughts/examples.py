@@ -62,7 +62,7 @@ def category_examples(pool: list[Question], *, shots: int = 3) -> dict[str, tupl
     fact id, answer, first word of answer and first word of fact all differ from those of every question
     taken before it, until `shots` are taken. A category with fewer than `shots` takeable questions is
     not in the result. A question with "://" in any of its prompts, answer, fact or answer aliases (a Wikidata
-    blank-node URI) is never taken. The result does not depend on the order of `pool`.
+    blank-node URI) is never taken. The result, its keys in sorted category order, does not depend on the order of `pool`.
     """
     _check_shots(shots)
     freq: dict[tuple[str, str], int] = {}
@@ -76,7 +76,7 @@ def category_examples(pool: list[Question], *, shots: int = 3) -> dict[str, tupl
         if q.split == "train":
             train.setdefault(q.category, []).append(q)
     examples: dict[str, tuple[Question, ...]] = {}
-    for category, candidates in train.items():
+    for category, candidates in sorted(train.items()):
         candidates.sort(
             key=lambda q: (freq[(category, first_word(q.answer))] + fact_freq[(category, first_word(q.fact))], q.uid)
         )

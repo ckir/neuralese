@@ -295,13 +295,10 @@ def test_self_check_fails_when_batched_logits_drift(tiny_lm, monkeypatch):
     real = model_module._last_logits_batched
 
     def drifting(lm, prompts):
-        logits = real(lm, prompts).clone()
+        logits = real(lm, prompts)
         top = logits.argmax(-1, keepdim=True)
-        shifted = logits + 0.5
-        return shifted.scatter(-1, top, logits.gather(-1, top))  # every logit but the top one moves
+        return (logits - 0.5).scatter(-1, top, logits.gather(-1, top))  # every logit but the top one drops; the top token stays
 
-    # the top token batched and single agree (the real batched run answers it); only the logits differ
-    monkeypatch.setattr(model_module, "top_next_tokens", lambda lm, prompts, **kw: [int(i) for i in real(lm, prompts).argmax(-1)])
     monkeypatch.setattr(model_module, "_last_logits_batched", drifting)
     with pytest.raises(AssertionError, match="batched prediction differs from single-prompt prediction"):
         self_check(tiny_lm)

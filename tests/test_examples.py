@@ -310,3 +310,10 @@ def test_question_with_a_uri_is_never_an_example():
     assert uids_of(category_examples(pool, shots=2)) == {"books": [1, 2]}
     in_prompt = dataclasses.replace(make(0), step2_prompt="see http://x.example/y")
     assert uids_of(category_examples([in_prompt, make(1), make(2), make(3)], shots=2)) == {"books": [1, 2]}
+
+
+def test_category_examples_key_order_does_not_depend_on_pool_order():
+    pool = [make(10 * i + j, category=name) for i, name in enumerate(["zoo", "books", "art"]) for j in range(1, 4)]
+    forward = list(category_examples(pool))
+    assert forward == list(category_examples(list(reversed(pool)))) and forward == sorted(forward)
+    assert forward == ["art", "books", "zoo"]
