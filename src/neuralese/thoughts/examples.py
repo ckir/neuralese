@@ -1,12 +1,12 @@
 """Solved examples placed before a prompt, so a model that cannot answer a bare prompt sees the pattern first.
 
-Each question gets its own examples, chosen from the training questions only, and the same examples
-build the three prefixes (before the two-step prompt, the first-step prompt and the second-step
-prompt). An example never shares the question's middle fact or answer, so a prefix cannot hand
-over what is being asked.
+Each category has one fixed set of examples, taken from the training questions only, and every
+question of the category gets the same set, in three prefixes (before the two-step prompt, the
+first-step prompt and the second-step prompt). A question that shares its uid, middle fact, answer,
+the first word of its answer or the first word of its fact with one of the examples gets no prefix,
+so a prefix cannot hand over what is being asked, and the two questions of a pair see the same text.
 """
 
-import random
 from dataclasses import dataclass
 
 from neuralese.thoughts.questions import Question
@@ -20,48 +20,86 @@ class Prefixes:
     example_uids: tuple[int, ...]
 
 
-def _choose(q: Question, candidates: list[Question], shots: int, seed: int) -> list[Question] | None:
-    """`shots` examples for `q` from the uid-sorted `candidates`, or None when too few can be told apart."""
-    eligible = [e for e in candidates if e.uid != q.uid and e.fact_id != q.fact_id and e.answer != q.answer]
-    random.Random(f"{seed}:{q.uid}").shuffle(eligible)
-    chosen: list[Question] = []
-    seen_facts: set[str] = set()
-    for e in eligible:
-        if e.fact_id in seen_facts:
-            continue
-        chosen.append(e)
-        seen_facts.add(e.fact_id)
-        if len(chosen) == shots:
-            return chosen
-    return None
+def first_word(text: str) -> str:
+    """The first whitespace-separated word of `text`, lower-cased; "" for blank text."""
+    words = text.split()
+    return words[0].lower() if words else ""
 
 
-def build_prefixes(
-    questions: list[Question], pool: list[Question], *, shots: int = 3, seed: int = 0
-) -> dict[int, Prefixes]:
-    """The prefixes of each question in `questions`, keyed by uid, with `shots` examples taken from `pool`.
-
-    The eligible examples of `q` are the pool's training questions of the same category with a different
-    uid, middle fact and answer; among themselves the chosen ones have pairwise different middle facts.
-    They are sorted by uid, shuffled with `random.Random(f"{seed}:{q.uid}")`, and the first `shots` that
-    keep the facts different are taken, so the result does not depend on the order of either list.
-    A question with fewer than `shots` such examples has no entry. One line per example, ending in ".\\n":
-    the prompt and the answer (two-step), the first-step prompt and the fact, the second-step prompt and the answer.
-    """
+def _check_shots(shots: int) -> None:
     if shots < 1:
         raise ValueError(f"shots must be at least 1, got {shots}")
-    by_category: dict[str, list[Question]] = {}
-    for e in sorted((p for p in pool if p.split == "train"), key=lambda p: p.uid):
-        by_category.setdefault(e.category, []).append(e)
-    prefixes: dict[int, Prefixes] = {}
-    for q in questions:
-        chosen = _choose(q, by_category.get(q.category, []), shots, seed)
-        if chosen is None:
-            continue
-        prefixes[q.uid] = Prefixes(
-            two_step="".join(f"{e.prompt} {e.answer}.\n" for e in chosen),
-            step1="".join(f"{e.step1_prompt} {e.fact}.\n" for e in chosen),
-            step2="".join(f"{e.step2_prompt} {e.answer}.\n" for e in chosen),
+
+
+def _shares_with(q: Question, e: Question) -> bool:
+    """Is `e` the question `q`, or does it share a middle fact, an answer or a first word of either with it."""
+    return (
+        q.uid == e.uid
+        or q.fact_id == e.fact_id
+        or q.answer == e.answer
+        or first_word(q.answer) == first_word(e.answer)
+        or first_word(q.fact) == first_word(e.fact)
+    )
+
+
+def category_examples(pool: list[Question], *, shots: int = 3) -> dict[str, tuple[Question, ...]]:
+    """The fixed examples of each category that has `shots` of them, in the order they were taken.
+
+    For a category present among the training questions of `pool`: `freq[w]` is the number of pool
+    questions of the category, of any split, whose answer starts with the word `w` (`first_word`).
+    The category's training questions are sorted by (`freq` of their answer's first word, uid), so the
+    rarest answers come first, and walked in that order: a question is taken when its middle fact id,
+    answer, first word of answer and first word of fact all differ from those of every question taken
+    before it, until `shots` are taken. A category with fewer than `shots` takeable questions is not
+    in the result. The result does not depend on the order of `pool`.
+    """
+    _check_shots(shots)
+    freq: dict[tuple[str, str], int] = {}
+    train: dict[str, list[Question]] = {}
+    for q in pool:
+        key = (q.category, first_word(q.answer))
+        freq[key] = freq.get(key, 0) + 1
+        if q.split == "train":
+            train.setdefault(q.category, []).append(q)
+    examples: dict[str, tuple[Question, ...]] = {}
+    for category, candidates in train.items():
+        candidates.sort(key=lambda q: (freq[(category, first_word(q.answer))], q.uid))
+        taken: list[Question] = []
+        for q in candidates:
+            clashes = any(_shares_with(q, e) for e in taken)
+            if not clashes:
+                taken.append(q)
+                if len(taken) == shots:
+                    examples[category] = tuple(taken)
+                    break
+    return examples
+
+
+def _line(prompt: str, value: str) -> str:
+    return f"{prompt} {value.rstrip('.')}.\n"
+
+
+def build_prefixes(questions: list[Question], pool: list[Question], *, shots: int = 3) -> dict[int, Prefixes]:
+    """The prefixes of the questions in `questions`, keyed by uid, from the examples `category_examples` takes from `pool`.
+
+    A question has an entry only when its category has examples and none of them shares anything with it
+    (`_shares_with`). Every question of a category that has entries gets the same prefixes. One line per
+    example, in the order the examples were taken, ending in ".\\n" (a trailing period of the value is not
+    doubled): the prompt and the answer (two-step), the first-step prompt and the fact, the second-step
+    prompt and the answer.
+    """
+    examples = category_examples(pool, shots=shots)
+    shared: dict[str, Prefixes] = {
+        category: Prefixes(
+            two_step="".join(_line(e.prompt, e.answer) for e in chosen),
+            step1="".join(_line(e.step1_prompt, e.fact) for e in chosen),
+            step2="".join(_line(e.step2_prompt, e.answer) for e in chosen),
             example_uids=tuple(e.uid for e in chosen),
         )
-    return prefixes
+        for category, chosen in examples.items()
+    }
+    return {
+        q.uid: shared[q.category]
+        for q in questions
+        if q.category in examples and not any(_shares_with(q, e) for e in examples[q.category])
+    }

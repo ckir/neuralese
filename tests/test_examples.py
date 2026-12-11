@@ -2,12 +2,13 @@ import random
 
 import pytest
 
-from neuralese.thoughts.examples import Prefixes, build_prefixes
+from neuralese.thoughts.examples import Prefixes, build_prefixes, category_examples, first_word
 from neuralese.thoughts.questions import Question
 
 
-def make(uid, *, category="books", fact_id=None, answer=None, split="train"):
-    """A question whose three prompts, fact and answer are unique to its uid, so a line says whose it is."""
+def make(uid, *, category="books", fact=None, fact_id=None, answer=None, split="train"):
+    """A question whose prompts, fact and answer are unique to its uid unless told otherwise, so a line says whose it is."""
+    answer = f"Ans{uid}" if answer is None else answer
     return Question(
         uid=uid,
         category=category,
@@ -16,127 +17,210 @@ def make(uid, *, category="books", fact_id=None, answer=None, split="train"):
         step1_prompt=f"S1-{uid}",
         step2_prompt=f"S2-{uid}",
         phrase=f"phrase{uid}",
-        fact=f"Fact{uid}",
+        fact=f"Fact{uid}" if fact is None else fact,
         fact_id=f"Q{uid}" if fact_id is None else fact_id,
-        answer=f"Ans{uid}" if answer is None else answer,
-        answer_aliases=(f"Ans{uid}" if answer is None else answer,),
+        answer=answer,
+        answer_aliases=(answer,),
         split=split,
         detector_holdout=False,
     )
 
 
-def by_uid(questions):
-    return {q.uid: q for q in questions}
+def uids_of(examples):
+    return {category: [e.uid for e in chosen] for category, chosen in examples.items()}
 
 
-def test_prefix_lines_have_the_three_forms():
-    asked = make(0)
-    pool = [make(1), make(2)]
-    got = build_prefixes([asked], pool, shots=2, seed=0)[0]
-    assert sorted(got.example_uids) == [1, 2]
-    lines = {1: ("P1 Ans1.\n", "S1-1 Fact1.\n", "S2-1 Ans1.\n"), 2: ("P2 Ans2.\n", "S1-2 Fact2.\n", "S2-2 Ans2.\n")}
-    assert got.two_step == "".join(lines[uid][0] for uid in got.example_uids)
-    assert got.step1 == "".join(lines[uid][1] for uid in got.example_uids)
-    assert got.step2 == "".join(lines[uid][2] for uid in got.example_uids)
-    assert isinstance(got, Prefixes) and isinstance(got.example_uids, tuple)
+def test_first_word():
+    assert first_word("The Hague") == "the"
+    assert first_word("  Washington,  D.C. ") == "washington,"
+    assert first_word("Paris") == "paris"
+    assert first_word("") == ""
+    assert first_word("   \t ") == ""
 
 
 def test_examples_come_only_from_train():
-    asked = make(0)
-    pool = [make(1), make(2), make(3, split="development"), make(4, split="test")]
-    for seed in range(10):
-        assert sorted(build_prefixes([asked], pool, shots=2, seed=seed)[0].example_uids) == [1, 2]
-    # with only one train candidate left, two shots cannot be filled
-    assert build_prefixes([asked], [make(1), make(3, split="development")], shots=2) == {}
+    pool = [make(1), make(2), make(3), make(4, split="development"), make(5, split="test")]
+    assert uids_of(category_examples(pool, shots=3)) == {"books": [1, 2, 3]}
+    # a development or test question never fills a place: with two train questions three shots cannot be filled
+    assert category_examples([make(1), make(2), make(4, split="development"), make(5, split="test")], shots=3) == {}
+    # and a category with no train question at all is not in the result
+    assert uids_of(category_examples([make(1), make(2), make(6, category="songs", split="development")], shots=2)) == {"books": [1, 2]}
 
 
-def test_examples_come_only_from_the_questions_category():
-    asked = make(0)
-    pool = [make(1), make(2), make(3, category="songs")]
-    assert sorted(build_prefixes([asked], pool, shots=2)[0].example_uids) == [1, 2]
-    assert build_prefixes([asked], pool, shots=3) == {}
-
-
-def test_examples_never_share_the_questions_fact_or_answer():
-    asked = make(0, fact_id="QA", answer="Same")
+def test_rarest_answers_are_taken_first():
+    # "paris" starts the answers of uids 1, 5 and 6: development questions count towards how common a word is,
+    # so uid 1 is passed over even though it has the lowest uid
     pool = [
-        make(0, fact_id="QB"),  # the question itself, in the pool under its own uid
-        make(1, fact_id="QA"),  # same middle fact
-        make(2, answer="Same"),  # same answer
-        make(3),
-        make(4),
+        make(1, answer="Paris X"),
+        make(2, answer="Rome"),
+        make(3, answer="Oslo"),
+        make(4, answer="Bern"),
+        make(5, answer="Paris Y", split="development"),
+        make(6, answer="Paris Z", split="development"),
     ]
-    for seed in range(10):
-        assert sorted(build_prefixes([asked], pool, shots=2, seed=seed)[0].example_uids) == [3, 4]
-    assert build_prefixes([asked], pool, shots=3) == {}
+    assert uids_of(category_examples(pool, shots=2)) == {"books": [2, 3]}
+    # when the rare ones run out the common one follows, in the order the candidates were taken
+    assert uids_of(category_examples(pool, shots=4)) == {"books": [2, 3, 4, 1]}
+    # the rule looks at one category at a time: a common word elsewhere does not count
+    other = [*pool, *(make(10 + i, category="songs", answer="Rome") for i in range(3))]
+    assert uids_of(category_examples(other, shots=2))["books"] == [2, 3]
 
 
-def test_examples_have_pairwise_different_facts():
-    asked = make(0)
-    # five candidates, two middle facts: only two examples can be told apart
-    pool = [make(1, fact_id="QX"), make(2, fact_id="QX"), make(3, fact_id="QX"), make(4, fact_id="QY"), make(5, fact_id="QY")]
-    pool_by_uid = by_uid(pool)
-    for seed in range(20):
-        got = build_prefixes([asked], pool, shots=2, seed=seed)[0]
-        assert len({pool_by_uid[uid].fact_id for uid in got.example_uids}) == 2
-    assert build_prefixes([asked], pool, shots=3) == {}
+def test_rarity_ties_are_broken_by_uid():
+    pool = [make(7), make(3), make(9), make(5)]
+    assert uids_of(category_examples(pool, shots=3)) == {"books": [3, 5, 7]}
 
 
-def test_same_examples_in_all_three_prefixes():
-    asked = make(0)
-    pool = [make(i) for i in range(1, 9)]
-    got = build_prefixes([asked], pool, shots=3, seed=4)[0]
-    assert len(got.example_uids) == 3
-    assert got.two_step == "".join(f"P{uid} Ans{uid}.\n" for uid in got.example_uids)
-    assert got.step1 == "".join(f"S1-{uid} Fact{uid}.\n" for uid in got.example_uids)
-    assert got.step2 == "".join(f"S2-{uid} Ans{uid}.\n" for uid in got.example_uids)
-    for prefix in (got.two_step, got.step1, got.step2):
-        assert prefix.count("\n") == 3 and prefix.endswith(".\n")
+CONFLICTS = {
+    # name: (fields of uid 1, fields of uid 2): uid 2 clashes with uid 1 on exactly that attribute
+    "fact_id": ({"fact_id": "SAME"}, {"fact_id": "SAME"}),
+    "answer": ({"answer": "Same ans"}, {"answer": "Same ans"}),
+    "first_word_of_answer": ({"answer": "Same one"}, {"answer": "Same two"}),
+    "first_word_of_fact": ({"fact": "Alpha One"}, {"fact": "Alpha Two"}),
+}
 
 
-def test_too_few_examples_gives_no_entry():
-    questions = [make(0), make(1), make(2)]
-    # each question has two eligible others: three shots fill for none, two for all
-    assert build_prefixes(questions, questions, shots=3) == {}
-    assert set(build_prefixes(questions, questions, shots=2)) == {0, 1, 2}
-    # a question the pool cannot serve is left out, the rest keep their entry
-    lonely = make(9, category="songs")
-    assert set(build_prefixes([*questions, lonely], [*questions, lonely], shots=2)) == {0, 1, 2}
+@pytest.mark.parametrize("name", list(CONFLICTS))
+def test_taken_examples_differ_in_fact_answer_and_first_words(name):
+    first_fields, second_fields = CONFLICTS[name]
+    clean = make(3)
+    control = [make(1), make(2), clean]
+    # the control has no conflict: the two lowest uids are taken (all answers equally rare)
+    assert uids_of(category_examples(control, shots=2)) == {"books": [1, 2]}
+    pool = [make(1, **first_fields), make(2, **second_fields), clean]
+    got = uids_of(category_examples(pool, shots=2))["books"]
+    # uids 1 and 2 clash on one attribute, so only one of them is taken, together with uid 3
+    assert sorted(got) == [1, 3]
+    # and with three shots the clash leaves too few
+    assert category_examples(pool, shots=3) == {}
 
 
-def test_deterministic_and_order_independent():
-    questions = [make(i, category="books" if i % 2 else "songs") for i in range(30)]
-    pool = list(questions)
-    expected = build_prefixes(questions, pool, shots=3, seed=5)
-    assert expected and build_prefixes(questions, pool, shots=3, seed=5) == expected
-    for round_ in range(3):
-        shuffled_questions, shuffled_pool = list(questions), list(pool)
-        random.Random(round_).shuffle(shuffled_questions)
-        random.Random(round_ + 100).shuffle(shuffled_pool)
-        assert build_prefixes(shuffled_questions, shuffled_pool, shots=3, seed=5) == expected
+def test_every_attribute_is_different_between_all_taken_examples():
+    pool = [
+        make(1, fact="Alpha A", fact_id="F1", answer="Aaa x"),
+        make(2, fact="Beta B", fact_id="F1", answer="Bbb y"),  # same fact_id as 1
+        make(3, fact="Gamma C", fact_id="F3", answer="Aaa x"),  # same answer as 1
+        make(4, fact="Delta D", fact_id="F4", answer="Aaa z"),  # same first word of answer as 1 and 3
+        make(5, fact="Alpha E", fact_id="F5", answer="Eee w"),  # same first word of fact as 1
+        make(6, fact="Zeta F", fact_id="F6", answer="Fff v"),
+        make(7, fact="Eta G", fact_id="F7", answer="Ggg u"),
+    ]
+    chosen = category_examples(pool, shots=5)["books"]
+    # "aaa" starts three answers, the rest one each: the rare ones 2, 5, 6, 7 come first, then 1 and 3 and 4 by uid;
+    # 1 shares its fact_id with 2 (and a first word of fact with 5) and is passed over, 3 is clean
+    assert [e.uid for e in chosen] == [2, 5, 6, 7, 3]
+    # 4 shares its first word of answer with 3, so a sixth example cannot be found
+    assert category_examples(pool, shots=6) == {}
+    for field in (lambda e: e.fact_id, lambda e: e.answer, lambda e: first_word(e.answer), lambda e: first_word(e.fact)):
+        values = [field(e) for e in chosen]
+        assert len(set(values)) == len(values)
 
 
-def test_the_choice_depends_on_the_questions_own_uid_not_on_the_others_asked():
-    pool = [make(i) for i in range(1, 11)]
-    alone = build_prefixes([make(0)], pool, shots=3, seed=2)[0]
-    among_others = build_prefixes([make(0), make(50), make(51)], pool, shots=3, seed=2)[0]
-    assert alone == among_others
+def test_category_with_too_few_candidates_is_absent():
+    pool = [
+        *(make(i) for i in (1, 2, 3)),  # books: three that can be told apart
+        make(10, category="songs"),  # songs: two train questions ...
+        make(11, category="songs"),
+        *(make(12 + i, category="songs", split="development") for i in range(4)),  # ... and plenty of others
+        *(make(20 + i, category="films", fact_id="SAME") for i in range(3)),  # films: three, but one middle fact
+        make(30, category="places", split="test"),  # places: no train question
+    ]
+    assert uids_of(category_examples(pool, shots=3)) == {"books": [1, 2, 3]}
+    assert set(uids_of(category_examples(pool, shots=1))) == {"books", "songs", "films"}
 
 
-def test_different_seed_can_change_the_choice():
-    questions = [make(0), make(100), make(200)]
-    pool = [make(i) for i in range(1, 11)]
-    first = build_prefixes(questions, pool, shots=3, seed=0)
-    second = build_prefixes(questions, pool, shots=3, seed=1)
-    assert set(first) == set(second) == {0, 100, 200}
-    assert any(first[uid] != second[uid] for uid in first)
+def test_same_prefixes_for_every_question_of_a_category():
+    pool = [
+        *(make(i) for i in (1, 2, 3)),
+        *(make(10 + i, category="songs") for i in (1, 2, 3)),
+        make(40, split="development"),
+        make(41, split="development"),
+        make(50, category="films", split="development"),  # a category with no example
+    ]
+    questions = [make(40, split="development"), make(41, split="development"), make(42, category="songs", split="development"), make(50, category="films", split="development")]
+    got = build_prefixes(questions, pool, shots=3)
+    assert set(got) == {40, 41, 42}
+    assert got[40] == got[41] and got[40] != got[42]
+    assert got[40].example_uids == (1, 2, 3) and got[42].example_uids == (11, 12, 13)
+    assert isinstance(got[40], Prefixes) and isinstance(got[40].example_uids, tuple)
+    # one line per example, in the order the examples were taken, the same examples in all three prefixes
+    assert got[40].two_step == "P1 Ans1.\nP2 Ans2.\nP3 Ans3.\n"
+    assert got[40].step1 == "S1-1 Fact1.\nS1-2 Fact2.\nS1-3 Fact3.\n"
+    assert got[40].step2 == "S2-1 Ans1.\nS2-2 Ans2.\nS2-3 Ans3.\n"
+    assert got[42].two_step == "P11 Ans11.\nP12 Ans12.\nP13 Ans13.\n"
+
+
+def test_prefix_lines_follow_the_order_examples_were_taken():
+    pool = [make(1, answer="Common a"), make(2, answer="Rare b"), make(3, answer="Common c"), make(4, answer="Other d")]
+    got = build_prefixes([make(9, split="development")], pool, shots=3)[9]
+    assert got.example_uids == (2, 4, 1)  # "common" starts two answers
+    assert got.two_step == "P2 Rare b.\nP4 Other d.\nP1 Common a.\n"
+    assert got.step2 == "S2-2 Rare b.\nS2-4 Other d.\nS2-1 Common a.\n"
+
+
+def test_question_sharing_anything_with_an_example_gets_no_entry():
+    pool = [make(1), make(2), make(3)]  # the examples taken for shots=3
+    questions = {
+        "uid": make(2),
+        "fact_id": make(21, fact_id="Q3"),
+        "answer": make(22, answer="Ans1"),
+        "first word of the answer": make(23, answer="Ans1 extra"),
+        "first word of the fact": make(24, fact="Fact2 other"),
+        "nothing": make(25),
+    }
+    got = build_prefixes(list(questions.values()), pool, shots=3)
+    assert set(got) == {25}
+    for name, q in questions.items():
+        assert (q.uid in got) == (name == "nothing"), name
+
+
+def test_each_example_is_checked_not_only_the_first():
+    # the clashing example is the last one taken
+    pool = [make(1), make(2), make(3)]
+    assert build_prefixes([make(30, fact_id="Q3")], pool, shots=3) == {}
+    assert set(build_prefixes([make(30, fact_id="Q3")], pool, shots=2)) == {30}  # only 1 and 2 are taken then
+
+
+def test_trailing_period_is_not_doubled():
+    pool = [make(1, answer="Washington, D.C.", fact="St. Louis."), make(2)]
+    got = build_prefixes([make(9, split="development")], pool, shots=2)[9]
+    assert got.two_step.splitlines(keepends=True)[0] == "P1 Washington, D.C.\n"
+    assert got.step2.splitlines(keepends=True)[0] == "S2-1 Washington, D.C.\n"
+    assert got.step1.splitlines(keepends=True)[0] == "S1-1 St. Louis.\n"
+    assert got.two_step.splitlines(keepends=True)[1] == "P2 Ans2.\n"
+
+
+def test_result_does_not_depend_on_pool_order():
+    words = ["red", "blue", "green", "cyan", "pink"]
+    rng = random.Random(1)
+    pool = [
+        make(i, category=("books", "songs")[i % 2], answer=f"{rng.choice(words)} {i}", fact=f"{rng.choice(words)} fact {i}", fact_id=f"Q{i % 7}")
+        for i in range(40)
+    ]
+    questions = [make(100 + i, category=("books", "songs")[i % 2], split="development") for i in range(6)]
+    expected_examples = category_examples(pool, shots=3)
+    expected = build_prefixes(questions, pool, shots=3)
+    assert expected_examples and expected
+    for round_ in range(5):
+        shuffled = list(pool)
+        random.Random(round_).shuffle(shuffled)
+        assert category_examples(shuffled, shots=3) == expected_examples
+        assert build_prefixes(questions, shuffled, shots=3) == expected
+        again = list(questions)
+        random.Random(round_ + 50).shuffle(again)
+        assert build_prefixes(again, shuffled, shots=3) == expected
 
 
 def test_shots_below_one_is_an_error():
     for shots in (0, -1):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=f"^shots must be at least 1, got {shots}$"):
+            category_examples([make(1)], shots=shots)
+        with pytest.raises(ValueError, match=f"^shots must be at least 1, got {shots}$"):
             build_prefixes([make(0)], [make(1)], shots=shots)
+        with pytest.raises(ValueError, match="shots must be at least 1"):
+            build_prefixes([], [], shots=shots)
 
 
 def test_no_questions_gives_an_empty_dict():
     assert build_prefixes([], [make(1)]) == {}
+    assert category_examples([]) == {}
