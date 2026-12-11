@@ -1,6 +1,9 @@
 import dataclasses
 import json
+import os
+import re
 import warnings
+from pathlib import Path
 
 import pytest
 
@@ -159,3 +162,118 @@ def test_code_version_mismatch_does_not_hide_another_mismatch(tmp_path):
 def test_record_warning_is_a_user_warning():
     assert issubclass(records.RecordWarning, UserWarning)
     assert issubclass(RecordError, RuntimeError)
+
+
+def _unreadable_message(artifact, reason_pattern, remedy):
+    return (
+        rf"{re.escape(str(artifact))}: stored record is unreadable \({reason_pattern}\)\. "
+        rf"Run: {re.escape(remedy)}"
+    )
+
+
+def _stored_data(**changes):
+    data = dataclasses.asdict(_record())
+    data.update(changes)
+    return data
+
+
+def _write_raw(artifact, text):
+    path = artifact.with_name(artifact.name + ".record.json")
+    path.write_text(text)
+    return path
+
+
+def test_truncated_record_file_stops_with_a_remedy(tmp_path):
+    artifact = _artifact(tmp_path)
+    text = json.dumps(_stored_data())
+    _write_raw(artifact, text[: len(text) // 2])
+    with pytest.raises(RecordError, match=_unreadable_message(artifact, ".+", "redo it")) as e:
+        check_record(artifact, _record(), remedy="redo it")
+    assert str(e.value).endswith("). Run: redo it")
+    assert str(e.value).startswith(f"{artifact}: stored record is unreadable (")
+
+
+def test_empty_record_file_stops_with_a_remedy(tmp_path):
+    artifact = _artifact(tmp_path)
+    _write_raw(artifact, "")
+    with pytest.raises(RecordError, match=_unreadable_message(artifact, ".+", "redo it")):
+        check_record(artifact, _record(), remedy="redo it")
+
+
+@pytest.mark.parametrize("text", ["[]", "3", "null", '"text"'])
+def test_record_file_that_is_not_an_object_stops_with_a_remedy(tmp_path, text):
+    artifact = _artifact(tmp_path)
+    _write_raw(artifact, text)
+    with pytest.raises(RecordError, match=_unreadable_message(artifact, ".+", "redo it")):
+        check_record(artifact, _record(), remedy="redo it")
+
+
+def test_record_file_with_an_extra_key_stops_with_a_remedy(tmp_path):
+    artifact = _artifact(tmp_path)
+    _write_raw(artifact, json.dumps(_stored_data(surprise=1)))
+    with pytest.raises(
+        RecordError, match=_unreadable_message(artifact, ".*surprise.*", "redo it")
+    ):
+        check_record(artifact, _record(), remedy="redo it")
+
+
+def test_record_file_with_a_missing_key_stops_with_a_remedy(tmp_path):
+    artifact = _artifact(tmp_path)
+    data = _stored_data()
+    del data["number_format"]
+    _write_raw(artifact, json.dumps(data))
+    with pytest.raises(
+        RecordError, match=_unreadable_message(artifact, ".*number_format.*", "redo it")
+    ):
+        check_record(artifact, _record(), remedy="redo it")
+
+
+def test_write_record_replaces_atomically_from_the_same_directory(tmp_path, monkeypatch):
+    artifact = _artifact(tmp_path)
+    calls = []
+    real_replace = os.replace
+
+    def spy(source, destination):
+        calls.append((Path(source), Path(destination)))
+        real_replace(source, destination)
+
+    monkeypatch.setattr(records.os, "replace", spy)
+    path = write_record(artifact, _record())
+    ((source, destination),) = calls
+    assert destination == path
+    assert source.parent == path.parent
+    assert source != path
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == [
+        "listener.pt",
+        "listener.pt.record.json",
+    ]
+
+
+def test_failed_write_leaves_no_partial_record_and_keeps_the_old_one(tmp_path, monkeypatch):
+    artifact = _artifact(tmp_path)
+    path = write_record(artifact, _record(seed=1))
+    original = path.read_text()
+
+    def failing(source, destination):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(records.os, "replace", failing)
+    with pytest.raises(OSError, match="disk full"):
+        write_record(artifact, _record(seed=2))
+    assert path.read_text() == original
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == [
+        "listener.pt",
+        "listener.pt.record.json",
+    ]
+
+
+def test_failed_first_write_leaves_nothing_behind(tmp_path, monkeypatch):
+    artifact = _artifact(tmp_path)
+
+    def failing(source, destination):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(records.os, "replace", failing)
+    with pytest.raises(OSError):
+        write_record(artifact, _record())
+    assert [entry.name for entry in tmp_path.iterdir()] == ["listener.pt"]

@@ -1,6 +1,8 @@
 """Stored records: what each saved part was made from, checked before it is loaded."""
 
 import json
+import os
+import uuid
 import warnings
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
@@ -33,8 +35,31 @@ def _record_path(artifact: Path) -> Path:
 
 def write_record(artifact: Path, record: StoredRecord) -> Path:
     path = _record_path(artifact)
-    path.write_text(json.dumps(asdict(record), sort_keys=True, indent=2) + "\n")
+    text = json.dumps(asdict(record), sort_keys=True, indent=2) + "\n"
+    partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with open(partial, "x") as handle:
+            handle.write(text)
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
     return path
+
+
+def _read_record(path: Path) -> StoredRecord:
+    """The stored record in `path`; ValueError says why it cannot be read."""
+    try:
+        data = json.loads(path.read_text())
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ValueError(str(error)) from error
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    names = {field.name for field in fields(StoredRecord)}
+    if data.keys() - names:
+        raise ValueError(f"unknown keys {sorted(data.keys() - names)}")
+    if names - data.keys():
+        raise ValueError(f"missing keys {sorted(names - data.keys())}")
+    return StoredRecord(**data)
 
 
 def _differences(expected: StoredRecord, found: StoredRecord):
@@ -59,7 +84,12 @@ def check_record(artifact: Path, expected: StoredRecord, *, remedy: str) -> Stor
     path = _record_path(artifact)
     if not path.exists():
         raise RecordError(f"{artifact} has no stored record. Run: {remedy}")
-    found = StoredRecord(**json.loads(path.read_text()))
+    try:
+        found = _read_record(path)
+    except ValueError as error:
+        raise RecordError(
+            f"{artifact}: stored record is unreadable ({error}). Run: {remedy}"
+        ) from error
     for name, want, have in _differences(expected, found):
         raise RecordError(
             f"{artifact}: stored record field '{name}' expected {want!r}, found {have!r}."
