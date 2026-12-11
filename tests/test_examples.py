@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from neuralese.thoughts.examples import Prefixes, build_prefixes, category_examples, first_word
+from neuralese.thoughts.examples import Prefixes, _shares_with, build_prefixes, category_examples, first_word
 from neuralese.thoughts.questions import Question
 
 
@@ -279,3 +279,19 @@ def test_a_question_that_shares_a_first_word_through_an_alias_is_not_taken_as_an
     # a name that clean_names_of drops (here a single generic word) is not compared
     generic = with_aliases(make(2, answer="Ans2"), "City")
     assert [e.uid for e in category_examples([make(1, answer="City Hall"), generic, make(3)], shots=3)["books"]] == [1, 2, 3]
+
+
+def test_example_whose_answer_contains_the_question_answer_is_not_used():
+    q = make(1, answer="Athens")
+    e = make(2, answer="Classical Athens")
+    assert _shares_with(q, e) is True
+
+
+def test_example_whose_step1_prompt_names_the_question_fact_is_not_used():
+    q = make(1, fact="Barack Obama")
+    e = dataclasses.replace(make(2), step1_prompt="The spouse of Barack Obama is called")
+    assert _shares_with(q, e) is True
+
+
+def test_unrelated_example_is_still_used():
+    assert _shares_with(make(1, answer="Athens", fact="Barack Obama"), make(2)) is False

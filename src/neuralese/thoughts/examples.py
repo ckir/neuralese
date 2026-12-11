@@ -10,7 +10,7 @@ so a prefix cannot hand over what is being asked, and the two questions of a pai
 
 from dataclasses import dataclass
 
-from neuralese.thoughts.names import clean_names_of, first_word
+from neuralese.thoughts.names import clean_names_of, first_word, names_in_text
 from neuralese.thoughts.questions import Question, fact_names
 
 
@@ -32,8 +32,12 @@ def _shares_with(q: Question, e: Question) -> bool:
 
     Answers are compared with answers and facts with facts, by first word: that of `q`'s answer and of
     each clean name (`clean_names_of`) of its answer aliases against that of `e`'s answer, that of `q`'s
-    fact and of each clean name of the fact (`fact_names`) against that of `e`'s fact.
+    fact and of each clean name of the fact (`fact_names`) against that of `e`'s fact. It also shares when the
+    answer, the fact, a clean name of the answer aliases or of the fact occurs as a whole word (`names_in_text`)
+    in any text an example line can show: `e`'s prompt, first-step prompt, second-step prompt, answer or fact.
     """
+    names = [q.answer, q.fact, *clean_names_of(q.answer_aliases), *clean_names_of(fact_names(q))]
+    text = "\n".join((e.prompt, e.step1_prompt, e.step2_prompt, e.answer, e.fact))
     return (
         q.uid == e.uid
         or q.fact_id == e.fact_id
@@ -42,6 +46,7 @@ def _shares_with(q: Question, e: Question) -> bool:
         or first_word(q.fact) == first_word(e.fact)
         or any(first_word(name) == first_word(e.answer) for name in clean_names_of(q.answer_aliases))
         or any(first_word(name) == first_word(e.fact) for name in clean_names_of(fact_names(q)))
+        or bool(names_in_text(names, text))
     )
 
 
