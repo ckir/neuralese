@@ -5,14 +5,16 @@ process that dies mid-run still leaves the phases before it and shows which one 
 """
 
 import argparse
+import glob
 import json
 import os
 import re
 import sys
+import tempfile
 import time
 from collections import Counter
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from transformers.utils.hub import snapshot_download
@@ -292,11 +294,29 @@ def _phase_log_path(out: Path) -> Path:
 
 
 def _emit(result: dict, out: Path, *, exclusive: bool = False) -> None:
-    """Write the result to `out` (never over an existing file when `exclusive`) and print it."""
+    """Write the result to `out` whole (never over an existing file when `exclusive`) and print it.
+
+    The text goes to a temporary file in the folder of `out` first, so a killed run leaves no truncated `out`.
+    When `exclusive` and `out` exists, FileExistsError is raised and the temporary file is kept: it holds the only copy.
+    """
     text = json.dumps(result, indent=2)
     out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "x" if exclusive else "w", encoding="utf-8") as handle:
-        handle.write(text + "\n")
+    descriptor, name = tempfile.mkstemp(dir=out.parent, prefix=out.name + ".", suffix=".part")
+    temp = Path(name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+        if exclusive:
+            os.link(temp, out)  # FileExistsError when out exists
+            temp.unlink()
+        else:
+            os.replace(temp, out)
+    except FileExistsError:
+        raise
+    except BaseException:
+        with suppress(FileNotFoundError):
+            temp.unlink()
+        raise
     print(text)
 
 
@@ -355,7 +375,11 @@ def run_measure(args: argparse.Namespace) -> int:
 def _rejected_count_options(args: argparse.Namespace) -> str | None:
     """Why the options of `stage0 count` cannot go together, or None when they can."""
     if args.final_test:
-        clashing = [name for name, given in (("--shard", args.shard), ("--filter-only", args.filter_only)) if given]
+        clashing = [
+            name
+            for name, given in (("--shard", args.shard), ("--filter-only", args.filter_only), ("--sample", args.sample))
+            if given is not None and given is not False
+        ]
         if clashing:
             return f"--final-test cannot be combined with {', '.join(clashing)}"
     if args.shard is not None and not args.filter_only:
@@ -375,6 +399,17 @@ def run_count(args: argparse.Namespace) -> int:
     if args.sample is None and not args.final_test:
         print("stage0 count: --sample is required unless --final-test is given", file=sys.stderr)
         return 2
+    if args.final_test:
+        marker = fetch.cache_dir() / f"final-test-{args.model}.started"
+        try:
+            with open(marker, "x", encoding="utf-8") as handle:
+                json.dump({"out": str(out), "code_version": code_version()}, handle)
+        except FileExistsError:
+            print(
+                f"refusing to run the final test again: {marker} records an earlier final test of this model on this machine",
+                file=sys.stderr,
+            )
+            return 1
     log = PhaseLog(_phase_log_path(out))
     try:
         with log.phase("download"):
@@ -402,7 +437,12 @@ def run_count(args: argparse.Namespace) -> int:
         return 1
     if args.final_test:
         del result["survivors_by_split"]
-    _emit(result, out, exclusive=args.final_test)
+    try:
+        _emit(result, out, exclusive=args.final_test)
+    except FileExistsError:
+        (kept,) = Path(out.parent).glob(glob.escape(out.name) + ".*.part")
+        print(f"stage0 count: {out} appeared while the final test ran; the result is in {kept}", file=sys.stderr)
+        return 1
     return 0
 
 

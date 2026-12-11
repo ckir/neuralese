@@ -326,6 +326,7 @@ def offline(monkeypatch, tiny_lm, sample_csv, tmp_path):
     real_capture = stage0.capture
     monkeypatch.setattr(stage0, "capture", lambda lm, p: seen.captured.append(p) or real_capture(lm, p))
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NEURALESE_CACHE", str(tmp_path / "cache"))
     return seen
 
 
@@ -438,10 +439,47 @@ def test_count_final_test_uses_only_the_test_split_and_whole_of_it(offline, tmp_
     assert not [p for p in offline.prompts if "Hitchhiker" in p or "Orwell" in p]
 
 
-def test_count_final_test_sample_limits_it(offline, tmp_path, capsys):
+def test_final_test_rejects_sample(offline, tmp_path, capsys):
     out = tmp_path / "final.json"
-    assert run(capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--sample", "1", "--out", str(out))[0] == 0
-    assert json.loads(out.read_text())["sample_size"] == 1
+    code, _, err = run(
+        capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--sample", "10", "--out", str(out)
+    )
+    assert code == 2 and "--final-test cannot be combined with --sample" in err
+    assert offline.fetch == [] and offline.load == [] and not out.exists()
+
+
+def test_final_test_refuses_a_second_run_with_another_out(offline, tmp_path, capsys):
+    first, second = tmp_path / "first.json", tmp_path / "second.json"
+    base = ("count", "--model", "pythia", "--format", "float32", "--final-test", "--out")
+    assert run(capsys, *base, str(first))[0] == 0
+    code, _, err = run(capsys, *base, str(second))
+    assert code == 1 and "refusing to run the final test again" in err
+    assert not second.exists()
+
+
+def test_final_test_marker_names_the_out_file(offline, tmp_path, capsys):
+    out = tmp_path / "final.json"
+    assert run(capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out))[0] == 0
+    marker = tmp_path / "cache" / "final-test-pythia.started"
+    assert json.loads(marker.read_text())["out"] == str(out)
+
+
+def test_emit_exclusive_keeps_the_result_when_out_exists(tmp_path):
+    out = tmp_path / "r.json"
+    out.write_text("old")
+    with pytest.raises(FileExistsError):
+        stage0._emit({"a": 1}, out, exclusive=True)
+    assert out.read_text() == "old"
+    (kept,) = tmp_path.glob(out.name + ".*.part")
+    assert json.loads(kept.read_text()) == {"a": 1}
+
+
+def test_emit_leaves_no_temporary_file(tmp_path):
+    out, out2 = tmp_path / "r.json", tmp_path / "r2.json"
+    stage0._emit({"a": 1}, out)
+    stage0._emit({"a": 2}, out2, exclusive=True)
+    assert not list(tmp_path.glob("*.part"))
+    assert json.loads(out.read_text()) == {"a": 1} and json.loads(out2.read_text()) == {"a": 2}
 
 
 def test_count_refuses_second_final_test(offline, tmp_path, capsys):
@@ -668,13 +706,10 @@ def test_count_command_records_the_sample_asked_for_and_the_example_uids(offline
     assert (read(out)["sample"], read(out)["example_uids"]) == (5, {NOVEL: [1, 3], SPOUSE: [5, 6]})
     assert run(capsys, *base, "--sample", "4", "--out", str(out))[0] == 0
     assert (read(out)["sample"], read(out)["clean_names"], read(out)["example_uids"]) == (4, False, {})
-    # with --final-test the result says null, with or without --sample
+    # with --final-test the result says null
     final = tmp_path / "final.json"
     assert run(capsys, *base, "--final-test", "--out", str(final))[0] == 0
     assert read(final)["sample"] is None and read(final)["sample_size"] == 2
-    final2 = tmp_path / "final2.json"
-    assert run(capsys, *base, "--final-test", "--sample", "1", "--out", str(final2))[0] == 0
-    assert read(final2)["sample"] is None and read(final2)["sample_size"] == 1
 
 
 def test_final_test_with_examples_takes_examples_only_from_non_test_questions(offline, tmp_path, capsys):
