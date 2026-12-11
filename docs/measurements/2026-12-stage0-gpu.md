@@ -92,6 +92,11 @@ What stage 3 must do because of this:
 - Recompute each question's accepted names with the rule the recorded run used (`filters.filter_questions` keeps them internal; the result records only the predictions).
 - Treat the recorded results as reproducible only at code version 68cb053 (training and development) and 57673f5 (test).
 
+Checks of that, on this machine's CPU (Qwen, float32, code 764c6cb):
+
+- **Rebuilding from `example_uids` reproduces the recorded answers.** 96 survivors drawn at random (seed 0) from `pair_uids`, all three prompts each, prefixes built from the recorded `example_uids`, batched 16 at a time: the top next token matched the recorded GPU prediction in **288 of 288** prompts. An earlier check that let the current code choose the examples matched 45 of 48 two-step prompts.
+- **Building the prefixes is cheap.** `build_prefixes` over all 36,302 training and development questions took 17.8 s and 17.1 s in two runs (other load on the machine not controlled).
+
 ## Not done
 
 - The stage 3 run size (plan Task 13 Step 9) was worked out from the CPU timings in `2026-12-stage0.md`; on a GPU it needs measuring again when stage 3 is planned.
