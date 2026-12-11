@@ -61,9 +61,13 @@ def _derived_passed(comparison: Comparison) -> bool:
 
 def _check_headline(n_items: int, translator: float, comparisons: tuple[Comparison, ...]) -> None:
     """The headline must agree with what the comparisons were computed from."""
+    if not math.isfinite(translator):
+        raise ValueError(f"the translator score must be finite, got {translator!r}")
     if n_items < 1:
         raise ValueError(f"n_items must be at least 1, got {n_items}")
     for comparison in comparisons:
+        if not all(math.isfinite(v) for v in (comparison.translator, comparison.other, comparison.margin)):
+            raise ValueError(f"comparison {comparison.name}: translator, other and margin must be finite")
         if comparison.kind != "reference" and not math.isclose(
             comparison.translator, translator, rel_tol=1e-9, abs_tol=1e-9
         ):

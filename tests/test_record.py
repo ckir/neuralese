@@ -527,3 +527,17 @@ def test_write_final_leaves_no_temporary_file(tmp_path):
     with pytest.raises(FinalExistsError):
         write_final(rec, tmp_path)
     assert [p.name for p in tmp_path.iterdir()] == ["messages_transfer_target.final.json"]
+
+
+def test_record_rejects_an_infinite_translator_score():
+    with pytest.raises(ValueError, match="the translator score must be finite, got inf"):
+        _record(_passing(), translator=float("inf"))
+    with pytest.raises(ValueError, match="the translator score must be finite, got nan"):
+        _record(_passing(), translator=float("nan"))
+
+
+def test_record_rejects_a_comparison_with_an_infinite_mean():
+    for change in ({"other": float("-inf"), "margin": float("inf")}, {"margin": float("nan")}, {"translator": float("inf")}):
+        bad = replace(_comparison("direct", "baseline", passed=True), **change)
+        with pytest.raises(ValueError, match="comparison direct: translator, other and margin must be finite"):
+            _record([bad, _comparison("random", "control", passed=True)])
