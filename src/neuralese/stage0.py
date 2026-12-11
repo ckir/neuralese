@@ -430,7 +430,7 @@ def run_count(args: argparse.Namespace) -> int:
             pool=pool,
             shard=args.shard,
             filter_only=args.filter_only,
-            sample=None if args.final_test else args.sample,
+            sample=args.sample,
         )
         result["questions_sha256"] = sha256_file(path)
     except Exception as error:

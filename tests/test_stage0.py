@@ -746,14 +746,14 @@ def test_count_command_records_the_sample_asked_for_and_the_example_uids(offline
     assert (read(out)["sample"], read(out)["example_uids"]) == (5, {NOVEL: [1, 3], SPOUSE: [5, 6]})
     assert run(capsys, *base, "--sample", "4", "--out", str(out))[0] == 0
     assert (read(out)["sample"], read(out)["clean_names"], read(out)["example_uids"]) == (4, False, {})
-    # with --final-test the result says null, with or without --sample
+    # with --final-test the result says null without --sample, and the cut with it
     final = tmp_path / "final.json"
     assert run(capsys, *base, "--final-test", "--out", str(final))[0] == 0
     assert read(final)["sample"] is None and read(final)["sample_size"] == 2
     final2 = tmp_path / "final2.json"
     (tmp_path / "cache" / "final-test-pythia.started").unlink()  # one final test per model and machine; start afresh
     assert run(capsys, *base, "--final-test", "--sample", "1", "--out", str(final2))[0] == 0
-    assert read(final2)["sample"] is None and read(final2)["sample_size"] == 1
+    assert read(final2)["sample"] == 1 and read(final2)["sample_size"] == 1
 
 
 def test_final_test_with_examples_takes_examples_only_from_non_test_questions(offline, tmp_path, capsys):
@@ -1407,3 +1407,13 @@ def test_emit_leaves_the_old_file_when_the_replace_fails(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         stage0._emit({"a": 1}, out)
     assert out.read_text() == "old" and not list(tmp_path.glob("*.part"))
+
+
+def test_cut_final_test_records_its_sample(offline, tmp_path, capsys):
+    base = ("count", "--model", "pythia", "--format", "float32", "--final-test", "--out")
+    cut, whole = tmp_path / "cut.json", tmp_path / "whole.json"
+    assert run(capsys, *base, str(cut), "--sample", "1")[0] == 0
+    assert read(cut)["sample"] == 1
+    (tmp_path / "cache" / "final-test-pythia.started").unlink()  # one final test per model and machine; start afresh
+    assert run(capsys, *base, str(whole))[0] == 0
+    assert read(whole)["sample"] is None
