@@ -228,6 +228,7 @@ def test_funnel_render_has_examples_and_remaining():
     f = Funnel(start=10, steps=[("fact_in_prompt", 4, ["p1", "p2", "p3"]), ("position", 0, []), ("two_step_wrong", 2, ["p4"])])
     assert f.remaining() == 4
     assert f.render().splitlines() == [
+        "in: 10",
         "fact_in_prompt: -4 (e.g. p1 | p2 | p3)",
         "position: -0",
         "two_step_wrong: -2 (e.g. p4)",
@@ -237,7 +238,7 @@ def test_funnel_render_has_examples_and_remaining():
 
 def test_funnel_without_steps_renders_its_start():
     f = Funnel(start=7, steps=[])
-    assert f.remaining() == 7 and f.render() == "remaining: 7"
+    assert f.remaining() == 7 and f.render() == "in: 7\nremaining: 7"
 
 
 @pytest.mark.parametrize("name", ["fact_in_prompt", "position", "two_step_wrong", "step1_wrong", "step2_wrong"])
@@ -629,3 +630,8 @@ def test_fact_shorter_than_three_characters_in_the_prompt_is_still_removed_with_
 
 def test_first_tokens_ignores_blank_names(spaced_tokenizer_lm):
     assert first_tokens(spaced_tokenizer_lm, ["France", "", "  "]) == first_tokens(spaced_tokenizer_lm, ["France"])
+
+
+def test_funnel_render_starts_with_what_went_in():
+    f = Funnel(start=10, steps=[("a", 3, ["p1"])])
+    assert f.render().splitlines()[0] == "in: 10"

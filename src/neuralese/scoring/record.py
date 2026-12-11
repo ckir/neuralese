@@ -94,6 +94,9 @@ def _check_consistent(record: ScoreRecord) -> None:
     _check_headline(record.n_items, record.translator, record.comparisons)
     if record.verdict != _derived_verdict(record.comparisons):
         raise ValueError("verdict does not match comparisons")
+    for name, value in record.parts.items():
+        if isinstance(value, Real) and not math.isfinite(value):  # a non-number is left alone
+            raise ValueError(f"part {name!r} must be finite, got {value!r}")
 
 
 def make_record(
@@ -121,10 +124,7 @@ def make_record(
             )
     _require_baseline_and_control(comparisons)
     _check_headline(n_items, translator, comparisons)
-    for name, value in parts.items():
-        if isinstance(value, Real) and not math.isfinite(value):  # a non-number is left alone
-            raise ValueError(f"part {name!r} must be finite, got {value!r}")
-    return ScoreRecord(
+    record = ScoreRecord(
         what=what,
         split=split,
         n_items=n_items,
@@ -140,6 +140,8 @@ def make_record(
         code_version=code_version(),
         library_versions=library_versions(),
     )
+    _check_consistent(record)  # the numeric parts too, as when it is shown or saved
+    return record
 
 
 def _comparison_line(comparison: Comparison) -> str:

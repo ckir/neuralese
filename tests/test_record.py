@@ -572,3 +572,24 @@ def test_record_rejects_a_non_finite_part():
                 number_format="float32",
                 seeds=(0, 1, 2),
             )
+
+
+def test_render_and_to_json_reject_a_part_made_non_finite_after_the_record():
+    record = make_record(
+        what="messages/transfer/target",
+        split="development",
+        n_items=8,
+        translator=0.8,
+        comparisons=_passing(),
+        deciding="overall",
+        parts={"held-out": 0.75, "seen": 0.5},
+        model={"id": "tiny-model", "revision": "abc123"},
+        data_sha256="0" * 64,
+        number_format="float32",
+        seeds=(0, 1, 2),
+    )
+    for changed in (replace(record, parts={"seen": float("nan")}), replace(record, parts={"seen": float("inf")})):
+        with pytest.raises(ValueError, match=r"part 'seen' must be finite, got "):
+            render(changed)
+        with pytest.raises(ValueError, match=r"part 'seen' must be finite, got "):
+            to_json(changed)

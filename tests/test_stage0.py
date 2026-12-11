@@ -214,7 +214,7 @@ def test_count_reports_both_funnels_as_text_and_lists_and_its_seconds(tiny_lm, m
     ]
     assert [step[0] for step in result["pair_funnel"]] == ["common_first_word", "same_fact_token", "same_answer_token"]
     assert [step[1] for step in result["question_funnel"]] == [0, 0, 2, 0, 0]
-    assert result["question_funnel_text"].startswith("fact_in_prompt: -0")
+    assert result["question_funnel_text"].startswith(f"in: {result['sample_size']}\nfact_in_prompt: -0")
     assert result["seconds"] == pytest.approx(log.finished["filter"]["seconds"] + log.finished["pair"]["seconds"])
     assert phases_of(tmp_path / "p.jsonl") == ["filter", "pair"]
     json.dumps(result)

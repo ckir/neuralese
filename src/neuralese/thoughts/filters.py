@@ -35,7 +35,7 @@ class Funnel:
         return self.start - sum(removed for _, removed, _ in self.steps)
 
     def render(self) -> str:
-        lines = []
+        lines = [f"in: {self.start}"]
         for name, removed, examples in self.steps:
             line = f"{name}: -{removed}"
             if examples:
