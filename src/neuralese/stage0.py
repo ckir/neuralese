@@ -5,7 +5,7 @@ process that dies mid-run still leaves the phases before it and shows which one 
 """
 
 import argparse
-import glob
+import errno
 import json
 import os
 import re
@@ -313,8 +313,8 @@ def _emit(result: dict, out: Path, *, exclusive: bool = False) -> None:
             temp.unlink()
         else:
             os.replace(temp, out)
-    except FileExistsError:
-        raise
+    except FileExistsError as error:
+        raise FileExistsError(errno.EEXIST, f"{out} already exists", str(temp)) from error
     except BaseException:
         with suppress(FileNotFoundError):
             temp.unlink()
@@ -377,11 +377,7 @@ def run_measure(args: argparse.Namespace) -> int:
 def _rejected_count_options(args: argparse.Namespace) -> str | None:
     """Why the options of `stage0 count` cannot go together, or None when they can."""
     if args.final_test:
-        clashing = [
-            name
-            for name, given in (("--shard", args.shard), ("--filter-only", args.filter_only), ("--sample", args.sample))
-            if given is not None and given is not False
-        ]
+        clashing = [name for name, given in (("--shard", args.shard), ("--filter-only", args.filter_only)) if given]
         if clashing:
             return f"--final-test cannot be combined with {', '.join(clashing)}"
     if args.shard is not None and not args.filter_only:
@@ -401,22 +397,21 @@ def run_count(args: argparse.Namespace) -> int:
     if args.sample is None and not args.final_test:
         print("stage0 count: --sample is required unless --final-test is given", file=sys.stderr)
         return 2
-    if args.final_test:
-        marker = fetch.cache_dir() / f"final-test-{args.model}.started"
-        try:
-            with open(marker, "x", encoding="utf-8") as handle:
-                json.dump({"out": str(out), "code_version": code_version()}, handle)
-        except FileExistsError:
-            print(
-                f"refusing to run the final test again: {marker} records an earlier final test of this model on this machine",
-                file=sys.stderr,
-            )
-            return 1
     log = PhaseLog(_phase_log_path(out))
+    refused = None  # the marker of an earlier final test, when there is one
     try:
         with log.phase("download"):
             path = fetch_pinned(pins.TWOHOP_URL, pins.TWOHOP_SHA256, "TwoHopFact.csv")
             _download_model(args.model)
+            if args.final_test:
+                # once per model and machine: written only after the download, so a failed download leaves none
+                marker = fetch.cache_dir() / f"final-test-{args.model}.started"
+                try:
+                    with open(marker, "x", encoding="utf-8") as handle:
+                        json.dump({"out": str(out), "code_version": code_version()}, handle)
+                except FileExistsError:
+                    refused = marker
+                    raise
             # only the final test may read the test questions; the examples never come from them
             questions = load_questions(path, allow_test=True) if args.final_test else load_questions(path)
             pool = load_questions(path) if args.final_test and args.examples else questions
@@ -435,15 +430,20 @@ def run_count(args: argparse.Namespace) -> int:
         )
         result["questions_sha256"] = sha256_file(path)
     except Exception as error:
+        if refused is not None:
+            print(
+                f"refusing to run the final test again: {refused} records an earlier final test of this model on this machine",
+                file=sys.stderr,
+            )
+            return 1
         print(f"stage0 count failed in phase {log.failed_phase}: {_error_text(error)}", file=sys.stderr)
         return 1
     if args.final_test:
         del result["survivors_by_split"]
     try:
         _emit(result, out, exclusive=args.final_test)
-    except FileExistsError:
-        (kept,) = Path(out.parent).glob(glob.escape(out.name) + ".*.part")
-        print(f"stage0 count: {out} appeared while the final test ran; the result is in {kept}", file=sys.stderr)
+    except FileExistsError as error:
+        print(f"stage0 count: {out} appeared while the final test ran; the result is in {error.filename}", file=sys.stderr)
         return 1
     return 0
 

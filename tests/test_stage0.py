@@ -439,13 +439,10 @@ def test_count_final_test_uses_only_the_test_split_and_whole_of_it(offline, tmp_
     assert not [p for p in offline.prompts if "Hitchhiker" in p or "Orwell" in p]
 
 
-def test_final_test_rejects_sample(offline, tmp_path, capsys):
+def test_count_final_test_sample_limits_it(offline, tmp_path, capsys):
     out = tmp_path / "final.json"
-    code, _, err = run(
-        capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--sample", "10", "--out", str(out)
-    )
-    assert code == 2 and "--final-test cannot be combined with --sample" in err
-    assert offline.fetch == [] and offline.load == [] and not out.exists()
+    assert run(capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--sample", "1", "--out", str(out))[0] == 0
+    assert json.loads(out.read_text())["sample_size"] == 1
 
 
 def test_final_test_refuses_a_second_run_with_another_out(offline, tmp_path, capsys):
@@ -464,13 +461,29 @@ def test_final_test_marker_names_the_out_file(offline, tmp_path, capsys):
     assert json.loads(marker.read_text())["out"] == str(out)
 
 
+def test_final_test_leaves_no_marker_when_the_download_fails(offline, monkeypatch, tmp_path, capsys):
+    out = tmp_path / "final.json"
+    argv = ("count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out))
+    real_fetch = stage0.fetch_pinned
+
+    def failing(*args, **kwargs):
+        raise FetchError("no network")
+
+    monkeypatch.setattr(stage0, "fetch_pinned", failing)
+    assert run(capsys, *argv)[0] == 1
+    assert not (tmp_path / "cache" / "final-test-pythia.started").exists()
+    monkeypatch.setattr(stage0, "fetch_pinned", real_fetch)
+    assert run(capsys, *argv)[0] == 0
+
+
 def test_emit_exclusive_keeps_the_result_when_out_exists(tmp_path):
     out = tmp_path / "r.json"
     out.write_text("old")
-    with pytest.raises(FileExistsError):
+    with pytest.raises(FileExistsError) as raised:
         stage0._emit({"a": 1}, out, exclusive=True)
     assert out.read_text() == "old"
     (kept,) = tmp_path.glob(out.name + ".*.part")
+    assert raised.value.filename == str(kept)
     assert json.loads(kept.read_text()) == {"a": 1}
 
 
@@ -707,10 +720,14 @@ def test_count_command_records_the_sample_asked_for_and_the_example_uids(offline
     assert (read(out)["sample"], read(out)["example_uids"]) == (5, {NOVEL: [1, 3], SPOUSE: [5, 6]})
     assert run(capsys, *base, "--sample", "4", "--out", str(out))[0] == 0
     assert (read(out)["sample"], read(out)["clean_names"], read(out)["example_uids"]) == (4, False, {})
-    # with --final-test the result says null
+    # with --final-test the result says null, with or without --sample
     final = tmp_path / "final.json"
     assert run(capsys, *base, "--final-test", "--out", str(final))[0] == 0
     assert read(final)["sample"] is None and read(final)["sample_size"] == 2
+    final2 = tmp_path / "final2.json"
+    (tmp_path / "cache" / "final-test-pythia.started").unlink()  # one final test per model and machine; start afresh
+    assert run(capsys, *base, "--final-test", "--sample", "1", "--out", str(final2))[0] == 0
+    assert read(final2)["sample"] is None and read(final2)["sample_size"] == 1
 
 
 def test_final_test_with_examples_takes_examples_only_from_non_test_questions(offline, tmp_path, capsys):
