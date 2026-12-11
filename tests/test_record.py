@@ -4,6 +4,7 @@ from dataclasses import asdict, fields, replace
 import pytest
 
 from neuralese.records import StoredRecord
+from neuralese.scoring import record as record_module
 from neuralese.scoring.compare import Comparison, compare
 from neuralese.scoring.record import (
     BareScoreError,
@@ -541,3 +542,15 @@ def test_record_rejects_a_comparison_with_an_infinite_mean():
         bad = replace(_comparison("direct", "baseline", passed=True), **change)
         with pytest.raises(ValueError, match="comparison direct: translator, other and margin must be finite"):
             _record([bad, _comparison("random", "control", passed=True)])
+
+
+def test_write_final_leaves_nothing_when_the_write_fails(tmp_path, monkeypatch):
+    rec = _record(_passing(), split="test")
+
+    def failing(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(record_module.os, "link", failing)
+    with pytest.raises(OSError):
+        write_final(rec, tmp_path)
+    assert list(tmp_path.iterdir()) == []

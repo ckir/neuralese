@@ -1394,3 +1394,16 @@ def test_count_keys_are_the_same_with_and_without_pairing(tiny_lm, monkeypatch, 
     filtered = count(tiny_lm, questions, PhaseLog(tmp_path / "b.jsonl"), filter_only=True)
     assert set(paired) == set(filtered)
     assert paired["pairs"] == len(paired["pair_uids"]) and filtered["survivors_by_split"] is None
+
+
+def test_emit_leaves_the_old_file_when_the_replace_fails(tmp_path, monkeypatch):
+    out = tmp_path / "r.json"
+    out.write_text("old")
+
+    def failing(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(stage0.os, "replace", failing)
+    with pytest.raises(OSError):
+        stage0._emit({"a": 1}, out)
+    assert out.read_text() == "old" and not list(tmp_path.glob("*.part"))
