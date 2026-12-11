@@ -46,24 +46,30 @@ def category_examples(pool: list[Question], *, shots: int = 3) -> dict[str, tupl
     """The fixed examples of each category that has `shots` of them, in the order they were taken.
 
     For a category present among the training questions of `pool`: `freq[w]` is the number of pool
-    questions of the category, of any split, whose answer starts with the word `w` (`first_word`).
-    The category's training questions are sorted by (`freq` of their answer's first word, uid), so the
-    rarest answers come first, and walked in that order: a question is taken when its middle fact id,
-    answer, first word of answer and first word of fact all differ from those of every question taken
-    before it, until `shots` are taken. A category with fewer than `shots` takeable questions is not
-    in the result. The result does not depend on the order of `pool`.
+    questions of the category, of any split, whose answer starts with the word `w` (`first_word`), and
+    `fact_freq[w]` the number whose middle fact starts with `w`. The category's training questions are
+    sorted by (`freq` of their answer's first word + `fact_freq` of their fact's first word, uid), so the
+    rarest answers and facts come first, and walked in that order: a question is taken when its middle
+    fact id, answer, first word of answer and first word of fact all differ from those of every question
+    taken before it, until `shots` are taken. A category with fewer than `shots` takeable questions is
+    not in the result. The result does not depend on the order of `pool`.
     """
     _check_shots(shots)
     freq: dict[tuple[str, str], int] = {}
+    fact_freq: dict[tuple[str, str], int] = {}
     train: dict[str, list[Question]] = {}
     for q in pool:
         key = (q.category, first_word(q.answer))
         freq[key] = freq.get(key, 0) + 1
+        fact_key = (q.category, first_word(q.fact))
+        fact_freq[fact_key] = fact_freq.get(fact_key, 0) + 1
         if q.split == "train":
             train.setdefault(q.category, []).append(q)
     examples: dict[str, tuple[Question, ...]] = {}
     for category, candidates in train.items():
-        candidates.sort(key=lambda q: (freq[(category, first_word(q.answer))], q.uid))
+        candidates.sort(
+            key=lambda q: (freq[(category, first_word(q.answer))] + fact_freq[(category, first_word(q.fact))], q.uid)
+        )
         taken: list[Question] = []
         for q in candidates:
             clashes = any(_shares_with(q, e) for e in taken)

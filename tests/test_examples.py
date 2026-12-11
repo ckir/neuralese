@@ -66,6 +66,28 @@ def test_rarest_answers_are_taken_first():
     assert uids_of(category_examples(other, shots=2))["books"] == [2, 3]
 
 
+def test_rare_fact_first_words_are_preferred():
+    # every answer starts with a word of its own, but "university" starts the facts of uids 1, 2, 3 and 6 (6 is a development
+    # question: it counts too), so uids 4 and 5 are taken first although uid 1 has the lowest uid
+    pool = [
+        make(1, fact="University of A"),
+        make(2, fact="University of B"),
+        make(3, fact="University of C"),
+        make(4, fact="Rarefact D"),
+        make(5, fact="Another E"),
+        make(6, fact="University of F", split="development"),
+    ]
+    assert uids_of(category_examples(pool, shots=2)) == {"books": [4, 5]}
+    # the common ones follow when the rare ones run out (only one of them can be taken: they share a first word of fact)
+    assert uids_of(category_examples(pool, shots=3)) == {"books": [4, 5, 1]}
+    # the count is per category: "university" in another category does not make these facts common there
+    other = [make(1, fact="University of A"), make(2, fact="Plain B"), *(make(10 + i, category="songs", fact="University X") for i in range(3))]
+    assert uids_of(category_examples(other, shots=2))["books"] == [1, 2]
+    # the two counts add: uid 1 scores 2 + 2, uid 2 scores 2 + 1, uid 3 scores 1 + 1, uid 4 scores 1 + 2
+    both = [make(1, fact="Same A", answer="Red 1"), make(2, fact="Plain B", answer="Red 2"), make(3), make(4, fact="Same C")]
+    assert uids_of(category_examples(both, shots=2)) == {"books": [3, 2]}
+
+
 def test_rarity_ties_are_broken_by_uid():
     pool = [make(7), make(3), make(9), make(5)]
     assert uids_of(category_examples(pool, shots=3)) == {"books": [3, 5, 7]}
@@ -106,9 +128,10 @@ def test_every_attribute_is_different_between_all_taken_examples():
         make(7, fact="Eta G", fact_id="F7", answer="Ggg u"),
     ]
     chosen = category_examples(pool, shots=5)["books"]
-    # "aaa" starts three answers, the rest one each: the rare ones 2, 5, 6, 7 come first, then 1 and 3 and 4 by uid;
-    # 1 shares its fact_id with 2 (and a first word of fact with 5) and is passed over, 3 is clean
-    assert [e.uid for e in chosen] == [2, 5, 6, 7, 3]
+    # sort keys (answer first word count + fact first word count): uid 2, 6, 7 -> 2; uid 5 -> 3 ("alpha" starts two facts);
+    # uid 3, 4 -> 4 ("aaa" starts three answers); uid 1 -> 5. Taken in that order: 2, 6, 7, 5, then 3 (clean);
+    # 1 would share its fact_id with 2 (and a first word of fact with 5)
+    assert [e.uid for e in chosen] == [2, 6, 7, 5, 3]
     # 4 shares its first word of answer with 3, so a sixth example cannot be found
     assert category_examples(pool, shots=6) == {}
     for field in (lambda e: e.fact_id, lambda e: e.answer, lambda e: first_word(e.answer), lambda e: first_word(e.fact)):
