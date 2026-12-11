@@ -1,6 +1,6 @@
 # Neuralese-to-English translator: design
 
-Date: 2026-12-10. Status: awaiting owner approval. Nothing is built yet.
+Date: 2026-12-10. Status: approved by the owner on 2026-12-10. Stages 0 and 1 are built; see "Owner rulings after stage 0" for what happens next.
 
 ## Intent
 
