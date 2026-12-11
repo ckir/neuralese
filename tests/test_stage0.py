@@ -1272,3 +1272,37 @@ def test_filter_only_has_null_pair_breakdowns(novel, tmp_path, capsys):
     # what the question filters saw is still recorded
     assert sorted(result["predictions"]) == ["0", "1", "2", "3"]
     assert result["kept_by_category"] == {novel.questions[0].category: 4}
+
+
+def test_final_test_with_examples_records_predictions_and_breakdowns(novel, monkeypatch, tiny_lm, tmp_path, capsys):
+    # the planned command: the final test with worked examples; uid 0 is the one example, the other three are known given it
+    questions = novel.questions
+    q0 = questions[0]
+    prefix = types.SimpleNamespace(
+        two_step=f"{q0.prompt} cat.\n", step1=f"{q0.step1_prompt} France.\n", step2=f"{q0.step2_prompt} cat.\n"
+    )
+    table = {}
+    for q in questions[1:]:
+        table[prefix.two_step + q.prompt] = table[prefix.step2 + q.step2_prompt] = token_of(tiny_lm, ANSWERS[q.uid])
+        table[prefix.step1 + q.step1_prompt] = token_of(tiny_lm, FACTS[q.uid])
+    install_table(monkeypatch, tiny_lm, table)
+    out = tmp_path / "final.json"
+    code, printed, _ = run(capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--examples", "1", "--out", str(out))
+    assert code == 0
+    result = read(out)  # what was written to disk, which is what a re-check reads
+    assert json.loads(printed) == result
+    assert "survivors_by_split" not in result and result["clean_names"] is True
+    category = q0.category
+    assert sorted(result["predictions"]) == ["1", "2", "3"]
+    for uid in (1, 2, 3):
+        assert result["predictions"][str(uid)] == {
+            "two_step": [token_of(tiny_lm, ANSWERS[uid]), ANSWERS[uid]],
+            "step1": [token_of(tiny_lm, FACTS[uid]), FACTS[uid]],
+            "step2": [token_of(tiny_lm, ANSWERS[uid]), ANSWERS[uid]],
+        }
+    assert result["kept_by_category"] == {category: 3}
+    assert len(result["pair_uids"]) == 1 and set(result["pair_uids"][0]) <= {1, 2, 3}
+    assert result["survivors"] == 2
+    assert result["survivors_by_category"] == {category: 2}
+    assert sum(result["survivors_by_relation"].values()) == 2
+    assert set(result["survivors_detector_holdout_by_relation"]) <= set(result["survivors_by_relation"])

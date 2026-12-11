@@ -434,47 +434,100 @@ def step_counts(funnel):
     return {n: k for n, k, _ in funnel.steps}
 
 
-def test_fact_name_in_prompt_is_removed_with_clean_names(tiny_lm, monkeypatch):
-    # the full name "Charlotte Smith" is not in the prompt, its short name "Smith" is
-    q = make(1, fact="Charlotte Smith", prompt="Q1 by Smith the author of the novel Hamlet1 was born in")
-    install_fake(monkeypatch, tiny_lm, knows(q, one="Smith"))
-    kept, funnel = filter_questions(tiny_lm, [q])
-    assert kept == [q] and step_counts(funnel)["fact_in_prompt"] == 0
+def test_fact_name_in_prompt_is_not_accepted_but_question_kept(tiny_lm, monkeypatch):
+    # the fact "cat sat" has the short name "sat", and the prompt says "sat": the name is not accepted, the question stays
+    q = make(1, fact="cat sat", prompt="Q1 sat the author of the novel Hamlet1 was born in")
+    install_fake(monkeypatch, tiny_lm, knows(q, one="cat"))
+    kept, funnel = filter_questions(tiny_lm, [q], clean_names=True)
+    assert kept == [q] and step_counts(funnel) == {name: 0 for name in CLEAN_STEPS}
+    # the model's top token at step 1 being the stated short name is now wrong, the first token of the full name right
+    install_fake(monkeypatch, tiny_lm, knows(q, one="sat"))
+    kept, funnel = filter_questions(tiny_lm, [q], clean_names=True)
+    assert kept == [] and step_counts(funnel)["step1_wrong"] == 1 and step_counts(funnel)["fact_in_prompt"] == 0
+    # without clean names every name counts, as before
+    assert filter_questions(tiny_lm, [q])[0] == [q]
+
+
+def test_fact_with_no_accepted_name_left_is_removed(tiny_lm, monkeypatch):
+    # the only clean name of "the cat" is "cat", and the prompt says it
+    q = make(1, fact="the cat", prompt="Q1 cat the author of the novel Hamlet1 was born in")
+    install_fake(monkeypatch, tiny_lm, {})
     kept, funnel = filter_questions(tiny_lm, [q], clean_names=True)
     assert kept == [] and funnel.steps[0] == ("fact_in_prompt", 1, [q.prompt])
-    assert step_counts(funnel) == {name: (1 if name == "fact_in_prompt" else 0) for name in CLEAN_STEPS}
 
 
-def test_fact_in_prompt_with_clean_names_looks_in_the_prefixed_text_and_skips_generic_words(tiny_lm, monkeypatch):
-    # a mention of the short name in the example prefix counts, as the model reads it
-    in_prefix = make(2, fact="Charlotte Smith")
-    # "University" alone is not a name that counts, so the generic word in the prompt is no leak
-    generic = make(3, fact="Harvard University", prompt="Q3 the University of the novel Hamlet3 was born in")
-    prefixes = {2: prefixed(two="smith wrote.\n"), 3: prefixed(two="A3 cat.\n", one="B3 cat.\n", second="C3 cat.\n")}
+def test_generic_word_in_prompt_does_not_remove_question(tiny_lm, monkeypatch):
+    # "City" is a name of the fact "New York City" only through the fallback (no name of it is clean)
+    q = make(1, fact="New York City", prompt="Q1 the city where Hamlet1 was born is in the country of", phrase="city where")
+    install_fake(monkeypatch, tiny_lm, knows(q, one="New"))
+    kept, funnel = filter_questions(tiny_lm, [q], clean_names=True)
+    assert kept == [q] and funnel.steps[0] == ("fact_in_prompt", 0, [])
+
+
+def test_spouse_surname_in_prompt_keeps_question(spaced_tokenizer_lm, monkeypatch):
+    lm = spaced_tokenizer_lm
+    q = make(1, fact="Michelle Obama", prompt="The spouse of Barack Obama was born in the country of", phrase="spouse of Barack Obama")
+    for word, kept_expected in (("Michelle", True), ("Obama", False)):
+        install_fake(monkeypatch, lm, knows(q, one=word))
+        kept, funnel = filter_questions(lm, [q], clean_names=True)
+        assert (kept == [q]) is kept_expected and step_counts(funnel)["fact_in_prompt"] == 0
+        assert step_counts(funnel)["step1_wrong"] == (0 if kept_expected else 1)
+    # without clean names the surname is a name of the fact, so it counts as right
+    install_fake(monkeypatch, lm, knows(q, one="Obama"))
+    assert filter_questions(lm, [q])[0] == [q]
+
+
+def test_fact_in_prompt_with_clean_names_looks_in_the_prefixed_text(tiny_lm, monkeypatch):
+    # the full fact in the example prefix counts, as the model reads it; its short name in the prefix only is not accepted
+    full_in_prefix = make(2, fact="Charlotte Smith")
+    short_in_prefix = make(3, fact="Charlotte Smith")
+    prefixes = {
+        2: prefixed(two="Charlotte smith wrote.\n"),
+        3: prefixed(two="smith wrote.\n", one="B3 cat.\n", second="C3 cat.\n"),
+    }
     table = {
-        "A3 cat.\n" + generic.prompt: "Dune",
-        "B3 cat.\n" + generic.step1_prompt: "Harvard",
-        "C3 cat.\n" + generic.step2_prompt: "Dune",
+        "smith wrote.\n" + short_in_prefix.prompt: "Dune",
+        "B3 cat.\n" + short_in_prefix.step1_prompt: "Charlotte",
+        "C3 cat.\n" + short_in_prefix.step2_prompt: "Dune",
     }
     install_fake(monkeypatch, tiny_lm, table)
-    kept, funnel = filter_questions(tiny_lm, [in_prefix, generic], prefixes=prefixes, clean_names=True)
-    assert kept == [generic]
-    assert funnel.steps[1] == ("fact_in_prompt", 1, [in_prefix.prompt])
+    kept, funnel = filter_questions(tiny_lm, [full_in_prefix, short_in_prefix], prefixes=prefixes, clean_names=True)
+    assert kept == [short_in_prefix]
+    assert funnel.steps[1] == ("fact_in_prompt", 1, [full_in_prefix.prompt])
 
 
-def test_answer_in_prompt_is_removed_with_clean_names(tiny_lm, monkeypatch):
+def test_canonical_answer_in_prompt_is_removed(tiny_lm, monkeypatch):
     q = make(1, answer="Somalia", prompt="Q1 The president of Somalia was born in the country of", phrase="president of Somalia")
-    by_alias = make(2, answer="Dune", aliases=("Dune", "Duneland"), prompt="Q2 the duneland author of the novel Hamlet2 was born in")
     clear = make(3)
-    table = {**knows(clear), **knows(q, second="Somalia", two="Somalia"), **knows(by_alias)}
-    install_fake(monkeypatch, tiny_lm, table)
-    kept, funnel = filter_questions(tiny_lm, [q, by_alias, clear])
-    assert kept == [q, by_alias, clear] and "answer_in_prompt" not in [n for n, _, _ in funnel.steps]
-    kept, funnel = filter_questions(tiny_lm, [q, by_alias, clear], clean_names=True)
-    assert kept == [clear]
-    assert [n for n, _, _ in funnel.steps] == CLEAN_STEPS
-    assert funnel.steps[1] == ("answer_in_prompt", 2, [q.prompt, by_alias.prompt])
-    assert funnel.start == 3 and funnel.remaining() == 1
+    install_fake(monkeypatch, tiny_lm, {**knows(clear), **knows(q, two="Somalia", second="Somalia")})
+    kept, funnel = filter_questions(tiny_lm, [q, clear])
+    assert kept == [q, clear] and "answer_in_prompt" not in [n for n, _, _ in funnel.steps]
+    kept, funnel = filter_questions(tiny_lm, [q, clear], clean_names=True)
+    assert kept == [clear] and [n for n, _, _ in funnel.steps] == CLEAN_STEPS
+    assert funnel.steps[1] == ("answer_in_prompt", 1, [q.prompt])
+    assert funnel.start == 2 and funnel.remaining() == 1
+
+
+def test_answer_alias_in_prompt_is_dropped_not_removed(spaced_tokenizer_lm, monkeypatch):
+    lm = spaced_tokenizer_lm
+    q = make(
+        1,
+        answer="United Kingdom",
+        aliases=("United Kingdom", "Britain"),
+        prompt="The author born in Britain wrote the novel Hamlet1 and was born in the country of",
+        phrase="novel Hamlet1",
+    )
+    install_fake(monkeypatch, lm, knows(q, two="United", second="United"))
+    kept, funnel = filter_questions(lm, [q], clean_names=True)
+    assert kept == [q] and step_counts(funnel)["answer_in_prompt"] == 0
+    # the stated alias is no longer accepted at the two-step prompt (nor at the second step)
+    for step, wrong in (("two_step_wrong", {"two": "Britain", "second": "United"}), ("step2_wrong", {"two": "United", "second": "Britain"})):
+        install_fake(monkeypatch, lm, knows(q, **wrong))
+        kept, funnel = filter_questions(lm, [q], clean_names=True)
+        assert kept == [] and step_counts(funnel)[step] == 1
+    # without clean names every alias counts
+    install_fake(monkeypatch, lm, knows(q, two="Britain", second="Britain"))
+    assert filter_questions(lm, [q])[0] == [q]
 
 
 def test_answer_in_prompt_looks_at_the_bare_prompt_and_follows_no_examples(tiny_lm, monkeypatch):
