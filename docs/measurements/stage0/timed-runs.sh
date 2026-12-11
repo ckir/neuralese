@@ -1,7 +1,7 @@
 #!/bin/bash
 # Timed stage 0 runs: four combinations, twice. No set -e: a failed run is a result.
 # OMP_NUM_THREADS=4 (measured: default 8 threads is slower on this machine); 2400 s cap per run (exit 124 = cut off).
-cd /home/user/Development/Python/neuralese || exit 2
+cd "$(git rev-parse --show-toplevel)" || exit 2
 D=docs/measurements/stage0
 mkdir -p "$D"
 : > "$D/exit-codes.txt"

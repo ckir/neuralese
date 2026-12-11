@@ -1,6 +1,6 @@
 #!/bin/bash
 # Stage 0 count: both models, float32, same 506-question sample. No set -e.
-cd /home/user/Development/Python/neuralese || exit 2
+cd "$(git rev-parse --show-toplevel)" || exit 2
 D=docs/measurements/stage0
 sleep 20
 for model in pythia qwen; do
