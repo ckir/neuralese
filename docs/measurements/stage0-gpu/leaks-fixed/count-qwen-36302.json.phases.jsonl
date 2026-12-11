@@ -1,0 +1,8 @@
+{"phase": "download", "event": "start", "rss_mb": 730.7}
+{"phase": "download", "event": "end", "peak_rss_mb": 785.6, "seconds": 2.578}
+{"phase": "load", "event": "start", "rss_mb": 785.6}
+{"phase": "load", "event": "end", "peak_rss_mb": 9678.7, "seconds": 6.763}
+{"phase": "filter", "event": "start", "rss_mb": 1112.7}
+{"phase": "filter", "event": "end", "peak_rss_mb": 9678.7, "seconds": 496.56}
+{"phase": "pair", "event": "start", "rss_mb": 1861.5}
+{"phase": "pair", "event": "end", "peak_rss_mb": 9678.7, "seconds": 0.513}
