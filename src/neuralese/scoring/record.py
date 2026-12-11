@@ -1,6 +1,7 @@
 """The score record: what a printed score may claim, and the one place a final score is written."""
 
 import json
+import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -48,9 +49,34 @@ def _derived_verdict(comparisons: tuple[Comparison, ...]) -> bool:
     return all(comparison.passed for comparison in comparisons if comparison.kind != "reference")
 
 
+def _derived_passed(comparison: Comparison) -> bool:
+    """The `passed` a comparison must have, from its rule, margin and noise figures."""
+    noise = max(comparison.seed_figure, comparison.item_figure)
+    if comparison.rule == "beats":
+        return comparison.margin > noise
+    return comparison.margin >= -noise
+
+
+def _check_headline(n_items: int, translator: float, comparisons: tuple[Comparison, ...]) -> None:
+    """The headline must agree with what the comparisons were computed from."""
+    if n_items < 1:
+        raise ValueError(f"n_items must be at least 1, got {n_items}")
+    for comparison in comparisons:
+        if comparison.kind != "reference" and not math.isclose(
+            comparison.translator, translator, rel_tol=1e-9, abs_tol=1e-9
+        ):
+            raise ValueError(
+                f"comparison {comparison.name}: its translator mean {comparison.translator!r} "
+                f"does not match the record's translator {translator!r}"
+            )
+        if comparison.passed != _derived_passed(comparison):
+            raise ValueError(f"comparison {comparison.name}: passed does not match its margin")
+
+
 def _check_consistent(record: ScoreRecord) -> None:
-    """A record may be shown or serialised only if it is not bare and its verdict is derived."""
+    """A record may be shown or serialised only if it is not bare and agrees with itself."""
     _require_baseline_and_control(record.comparisons)
+    _check_headline(record.n_items, record.translator, record.comparisons)
     if record.verdict != _derived_verdict(record.comparisons):
         raise ValueError("verdict does not match comparisons")
 
@@ -79,6 +105,7 @@ def make_record(
                 f"which must be one of {_KINDS}"
             )
     _require_baseline_and_control(comparisons)
+    _check_headline(n_items, translator, comparisons)
     return ScoreRecord(
         what=what,
         split=split,

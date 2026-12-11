@@ -33,12 +33,14 @@ def _comparison(name, kind, *, passed, rule="beats") -> Comparison:
     )
 
 
-def _record(comparisons, *, split="development", what="messages/transfer/target") -> ScoreRecord:
+def _record(
+    comparisons, *, split="development", what="messages/transfer/target", translator=0.8
+) -> ScoreRecord:
     return make_record(
         what=what,
         split=split,
         n_items=8,
-        translator=0.8,
+        translator=translator,
         comparisons=comparisons,
         deciding="overall",
         parts={"held-out": 0.75, "seen": 0.85},
@@ -239,7 +241,7 @@ def test_works_with_real_comparisons():
         compare("direct", "baseline", GOOD, BAD, per_seed_scores=[0.8, 0.82, 0.81]),
         compare("random", "control", GOOD, BAD, per_seed_scores=[0.8, 0.82, 0.81]),
     ]
-    rec = _record(comparisons)
+    rec = _record(comparisons, translator=sum(GOOD) / len(GOOD))
     assert rec.verdict is True
     assert "PASS" in render(rec)
 
@@ -258,7 +260,7 @@ def test_model_may_hold_a_stored_record():
         what="x/y",
         split="development",
         n_items=1,
-        translator=0.5,
+        translator=0.8,
         comparisons=_passing(),
         deciding="overall",
         parts={},
@@ -392,3 +394,102 @@ def test_failed_final_write_does_not_block_a_later_good_one(tmp_path):
     with pytest.raises(TypeError):
         write_final(replace(good, model={"id": object()}), tmp_path)
     assert write_final(good, tmp_path).exists()
+
+
+def _with_comparison(rec: ScoreRecord, index: int, **changes) -> ScoreRecord:
+    comparisons = list(rec.comparisons)
+    comparisons[index] = replace(comparisons[index], **changes)
+    return replace(rec, comparisons=tuple(comparisons))
+
+
+def test_make_record_rejects_a_headline_that_differs_from_a_comparisons_translator():
+    comparisons = [
+        replace(_comparison("direct", "baseline", passed=True), translator=0.5),
+        replace(_comparison("random", "control", passed=True), translator=0.7),
+    ]
+    with pytest.raises(ValueError, match="direct"):
+        _record(comparisons, translator=0.99)
+
+
+def test_make_record_names_the_comparison_whose_translator_differs():
+    comparisons = [
+        _comparison("direct", "baseline", passed=True),
+        replace(_comparison("random", "control", passed=True), translator=0.7),
+    ]
+    with pytest.raises(ValueError, match="random"):
+        _record(comparisons)
+
+
+def test_a_reference_comparison_may_have_its_own_translator_mean():
+    reference = replace(_comparison("ceiling", "reference", passed=False), translator=0.123)
+    assert _record(_passing() + [reference]).verdict is True
+
+
+def test_translator_is_compared_within_tolerance():
+    near = [replace(c, translator=0.8 + 1e-12) for c in _passing()]
+    assert _record(near).verdict is True
+
+
+@pytest.mark.parametrize("n_items", [0, -1])
+def test_make_record_rejects_fewer_than_one_item(n_items):
+    with pytest.raises(ValueError, match="n_items"):
+        make_record(
+            what="x/y",
+            split="development",
+            n_items=n_items,
+            translator=0.8,
+            comparisons=_passing(),
+            deciding="overall",
+            parts={},
+            model={},
+            data_sha256="0" * 64,
+            number_format="float32",
+            seeds=(0,),
+        )
+
+
+def test_make_record_rejects_a_passed_that_does_not_match_its_margin():
+    lying = replace(_comparison("direct", "baseline", passed=True), margin=-0.1)
+    with pytest.raises(ValueError, match="comparison direct: passed does not match its margin"):
+        _record([lying, _comparison("random", "control", passed=True)])
+
+
+def test_passed_is_re_derived_for_a_not_worse_rule():
+    inside = replace(
+        _comparison("stage-0", "earlier-stage", passed=True, rule="not_worse"), margin=-0.01
+    )
+    assert _record(_passing() + [inside]).verdict is True
+    outside = replace(inside, margin=-0.03)
+    with pytest.raises(ValueError, match="comparison stage-0: passed does not match its margin"):
+        _record(_passing() + [outside])
+
+
+def test_a_reference_comparisons_passed_is_also_re_derived():
+    lying = replace(_comparison("ceiling", "reference", passed=False), margin=0.5)
+    with pytest.raises(ValueError, match="comparison ceiling: passed does not match its margin"):
+        _record(_passing() + [lying])
+
+
+def test_render_and_to_json_refuse_a_headline_that_differs_from_a_comparison():
+    rec = _record(_passing())
+    forged = replace(rec, translator=0.99)
+    with pytest.raises(ValueError, match="direct"):
+        render(forged)
+    with pytest.raises(ValueError, match="direct"):
+        to_json(forged)
+
+
+def test_render_and_to_json_refuse_a_passed_that_does_not_match_its_margin():
+    rec = _with_comparison(_record(_passing()), 0, margin=-0.1)
+    with pytest.raises(ValueError, match="comparison direct: passed does not match its margin"):
+        render(rec)
+    with pytest.raises(ValueError, match="comparison direct: passed does not match its margin"):
+        to_json(rec)
+
+
+def test_render_and_to_json_refuse_no_items():
+    rec = replace(_record(_passing()), n_items=0)
+    with pytest.raises(ValueError, match="n_items"):
+        render(rec)
+    with pytest.raises(ValueError, match="n_items"):
+        to_json(rec)
