@@ -18,7 +18,8 @@ from transformers.utils.hub import snapshot_download
 
 from neuralese import fetch, pins
 from neuralese.fetch import fetch_pinned
-from neuralese.provenance import sha256_file
+from neuralese.provenance import code_version, library_versions, sha256_file
+from neuralese.thoughts.examples import build_prefixes
 from neuralese.thoughts.filters import filter_pairs, filter_questions
 from neuralese.thoughts.model import (
     LoadedModel,
@@ -32,7 +33,7 @@ from neuralese.thoughts.model import (
 )
 from neuralese.thoughts.questions import Question, load_questions, make_pairs, sample
 
-__all__ = ["ModelUnavailable", "PhaseLog", "count", "measure", "run_check", "run_count", "run_measure"]
+__all__ = ["ModelUnavailable", "PhaseLog", "count", "measure", "run_check", "run_count", "run_measure", "run_pair"]
 
 RUN_BATCH_SIZE = 16
 CAPTURE_PROMPTS = 8  # prompts timed by the capture and replace phases
@@ -161,32 +162,71 @@ def _survivors_by_split(pairs: list[tuple[Question, Question]]) -> dict[str, int
     return {split: counts[split] for split in sorted(counts)}
 
 
-def count(lm: LoadedModel, questions: list[Question], log: PhaseLog, *, seed: int = 0) -> dict:
+def count(
+    lm: LoadedModel,
+    questions: list[Question],
+    log: PhaseLog,
+    *,
+    seed: int = 0,
+    examples: int = 0,
+    pool: list[Question] | None = None,
+    shard: tuple[int, int] | None = None,
+    filter_only: bool = False,
+) -> dict:
     """How many of `questions` survive both filters: filter the questions, pair the survivors, filter the pairs.
 
     A survivor is a question in a surviving pair, so the count is twice the number of pairs.
     Phases "filter" (the question filters) and "pair" (pairing and the pair filters).
+
+    With `examples` > 0 each question is given that many solved examples from `pool` (default: `questions`)
+    before its prompts, and names of 3 characters or fewer are ignored where a longer one exists.
+    With `shard` = (i, k) only the questions at positions p of `questions` with p % k == i are filtered;
+    their examples are chosen before the cut, so they do not depend on k. With `filter_only` there is no
+    pairing: `pairs`, `survivors`, `survival_rate` and the pair funnel are null and there is no "pair" phase.
     """
+    if shard is not None and not 0 <= shard[0] < shard[1]:
+        raise ValueError(f"shard must be (i, k) with 0 <= i < k, got {shard}")
     with log.phase("filter"):
-        kept, question_funnel = filter_questions(lm, questions)
-    with log.phase("pair"):
-        pairs, pair_funnel = filter_pairs(lm, make_pairs(kept, seed=seed))
-    survivors = 2 * len(pairs)
-    return {
+        prefixes = None
+        if examples:
+            prefixes = build_prefixes(questions, questions if pool is None else pool, shots=examples, seed=seed)
+        if shard is not None:
+            index, parts = shard
+            questions = [q for position, q in enumerate(questions) if position % parts == index]
+        kept, question_funnel = filter_questions(lm, questions, prefixes=prefixes, ignore_short_names=bool(examples))
+    result: dict = {
         "model": lm.model_id,
         "revision": lm.revision,
         "number_format": lm.number_format,
         "seed": seed,
         "sample_size": len(questions),
-        "survivors": survivors,
-        "survival_rate": survivors / len(questions) if questions else 0.0,
-        "survivors_by_split": _survivors_by_split(pairs),
-        "question_funnel_text": question_funnel.render(),
-        "pair_funnel_text": pair_funnel.render(),
-        "question_funnel": question_funnel.steps,
-        "pair_funnel": pair_funnel.steps,
-        "seconds": round(log.seconds("filter") + log.seconds("pair"), 3),
     }
+    if filter_only:
+        result |= {"pairs": None, "survivors": None, "survival_rate": None, "pair_funnel_text": None, "pair_funnel": None}
+        seconds = log.seconds("filter")
+    else:
+        with log.phase("pair"):
+            pairs, pair_funnel = filter_pairs(lm, make_pairs(kept, seed=seed))
+        survivors = 2 * len(pairs)
+        result |= {
+            "survivors": survivors,
+            "survival_rate": survivors / len(questions) if questions else 0.0,
+            "survivors_by_split": _survivors_by_split(pairs),
+            "pair_funnel_text": pair_funnel.render(),
+            "pair_funnel": pair_funnel.steps,
+        }
+        seconds = log.seconds("filter") + log.seconds("pair")
+    result |= {
+        "question_funnel_text": question_funnel.render(),
+        "question_funnel": question_funnel.steps,
+        "seconds": round(seconds, 3),
+        "examples": examples,
+        "shard": None if shard is None else f"{shard[0]}/{shard[1]}",
+        "kept_uids": sorted(q.uid for q in kept),
+        "code_version": code_version(),
+        "library_versions": library_versions(),
+    }
+    return result
 
 
 # --- commands ---------------------------------------------------------------------------------
@@ -255,8 +295,27 @@ def run_measure(args: argparse.Namespace) -> int:
     return 0 if result["ok"] else 1
 
 
+def _rejected_count_options(args: argparse.Namespace) -> str | None:
+    """Why the options of `stage0 count` cannot go together, or None when they can."""
+    if args.final_test:
+        clashing = [
+            name
+            for name, given in (("--examples", args.examples), ("--shard", args.shard), ("--filter-only", args.filter_only))
+            if given
+        ]
+        if clashing:
+            return f"--final-test cannot be combined with {', '.join(clashing)}"
+    if args.shard is not None and not args.filter_only:
+        return "--shard needs --filter-only: pairs cannot be made inside a shard (merge the shards with `stage0 pair`)"
+    return None
+
+
 def run_count(args: argparse.Namespace) -> int:
     out = Path(args.out)
+    rejected = _rejected_count_options(args)
+    if rejected is not None:
+        print(f"stage0 count: {rejected}", file=sys.stderr)
+        return 2
     if args.final_test and out.exists():
         print(f"refusing to run the final test again: {out} already exists", file=sys.stderr)
         return 1
@@ -273,7 +332,15 @@ def run_count(args: argparse.Namespace) -> int:
             chosen = sample(questions, len(questions) if args.sample is None else args.sample)
         with log.phase("load"):
             lm = load_model(args.model, args.format)
-        result = count(lm, chosen, log)
+        result = count(
+            lm,
+            chosen,
+            log,
+            examples=args.examples or 0,
+            pool=questions,
+            shard=args.shard,
+            filter_only=args.filter_only,
+        )
         result["questions_sha256"] = sha256_file(path)
     except Exception as error:
         print(f"stage0 count failed in phase {log.failed_phase}: {_error_text(error)}", file=sys.stderr)
@@ -281,4 +348,99 @@ def run_count(args: argparse.Namespace) -> int:
     if args.final_test:
         del result["survivors_by_split"]
     _emit(result, out, exclusive=args.final_test)
+    return 0
+
+
+# --- pair: merge the shards of a filter-only count -----------------------------------------------
+
+# What the shards' results must agree on for their questions to be pairable as one sample.
+_AGREED_FIELDS = ("model", "revision", "number_format", "seed", "examples", "questions_sha256")
+
+
+class PairInputError(Exception):
+    """The result files given to `stage0 pair` cannot be merged."""
+
+
+def _read_shard_results(paths: list[str]) -> list[dict]:
+    """The result of each file, checked to agree on `_AGREED_FIELDS` and to be distinct shards."""
+    results = []
+    for path in paths:
+        try:
+            result = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise PairInputError(f"cannot read {path}: {_error_text(error)}") from error
+        if not isinstance(result, dict):
+            raise PairInputError(f"{path} is not a result object")
+        for key in (*_AGREED_FIELDS, "shard", "sample_size", "kept_uids", "question_funnel"):
+            if key not in result:
+                raise PairInputError(f"{path} has no {key!r}")
+        results.append(result)
+    for field in _AGREED_FIELDS:
+        values = [result[field] for result in results]
+        if any(value != values[0] for value in values):
+            shown = ", ".join(f"{path}: {value!r}" for path, value in zip(paths, values, strict=True))
+            raise PairInputError(f"the inputs differ in {field} ({shown})")
+    shards = [result["shard"] for result in results]
+    for shard in shards:
+        if shards.count(shard) > 1:
+            raise PairInputError(f"the shard {shard!r} appears more than once among the inputs")
+    return results
+
+
+def _merged_question_funnel(results: list[dict]) -> list[list]:
+    """Each step's removal count summed over the results, in step order; the example prompts are dropped."""
+    names = [[step[0] for step in result["question_funnel"]] for result in results]
+    if any(listed != names[0] for listed in names):
+        raise PairInputError("the inputs ran different question filter steps")
+    return [
+        [name, sum(result["question_funnel"][position][1] for result in results)]
+        for position, name in enumerate(names[0])
+    ]
+
+
+def run_pair(args: argparse.Namespace) -> int:
+    out = Path(args.out)
+    try:
+        results = _read_shard_results(args.inputs)
+        question_funnel = _merged_question_funnel(results)
+    except PairInputError as error:
+        print(f"stage0 pair: {error}", file=sys.stderr)
+        return 1
+    agreed = {field: results[0][field] for field in _AGREED_FIELDS}
+    uids = sorted(uid for result in results for uid in result["kept_uids"])
+    log = PhaseLog(_phase_log_path(out))
+    try:
+        with log.phase("download"):
+            path = fetch_pinned(pins.TWOHOP_URL, pins.TWOHOP_SHA256, "TwoHopFact.csv")
+            _download_model(args.model)
+            # only train and development questions are loaded, so a test uid in an input is not found
+            by_uid = {q.uid: q for q in load_questions(path)}
+            lost = [uid for uid in uids if uid not in by_uid]
+            if lost:
+                raise ValueError(f"kept uids that are not train or development questions: {lost}")
+        with log.phase("load"):
+            lm = load_model(args.model, args.format)
+        with log.phase("pair"):
+            pairs, pair_funnel = filter_pairs(lm, make_pairs([by_uid[uid] for uid in uids], seed=agreed["seed"]))
+    except Exception as error:
+        print(f"stage0 pair failed in phase {log.failed_phase}: {_error_text(error)}", file=sys.stderr)
+        return 1
+    survivors = 2 * len(pairs)
+    sample_size = sum(result["sample_size"] for result in results)
+    result = {
+        **agreed,
+        "sample_size": sample_size,
+        "kept": len(uids),
+        "question_funnel": question_funnel,
+        "pair_funnel": pair_funnel.steps,
+        "pair_funnel_text": pair_funnel.render(),
+        "survivors": survivors,
+        "survival_rate": survivors / sample_size if sample_size else 0.0,
+        "survivors_by_split": _survivors_by_split(pairs),
+        "pair_uids": [[a.uid, b.uid] for a, b in pairs],
+        "inputs": list(args.inputs),
+        "code_version": code_version(),
+        "library_versions": library_versions(),
+    }
+    _emit(result, out)
     return 0

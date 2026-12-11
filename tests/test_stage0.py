@@ -11,7 +11,8 @@ from neuralese import cli, pins, stage0
 from neuralese.fetch import FetchError
 from neuralese.stage0 import PhaseLog, count, measure
 from neuralese.thoughts import filters
-from neuralese.thoughts.questions import load_questions, sample
+from neuralese.thoughts.examples import build_prefixes
+from neuralese.thoughts.questions import load_questions, make_pairs, sample
 
 PROMPTS = ["the cat sat on the mat", "a cat slept on the mat and then slept"]
 # uids 4 and 7 of the sample file fall in the test split; their prompts name these.
@@ -480,6 +481,381 @@ def test_count_failure_names_the_phase_and_exits_1(offline, monkeypatch, tmp_pat
     code, _, err = run(capsys, "count", "--model", "qwen", "--format", "float32", "--sample", "6", "--out", str(out))
     assert code == 1 and "load" in err and "no licence" in err
     assert not out.exists()
+
+
+# --- worked examples, shards and the pair step -----------------------------------------------
+
+
+OLD_COUNT_KEYS = {
+    "model",
+    "revision",
+    "number_format",
+    "seed",
+    "sample_size",
+    "survivors",
+    "survival_rate",
+    "survivors_by_split",
+    "question_funnel_text",
+    "pair_funnel_text",
+    "question_funnel",
+    "pair_funnel",
+    "seconds",
+    "questions_sha256",
+}
+NEW_COUNT_KEYS = {"examples", "shard", "kept_uids", "code_version", "library_versions"}
+QUESTION_STEPS = ["fact_in_prompt", "position", "two_step_wrong", "step1_wrong", "step2_wrong"]
+PAIR_STEPS = ["common_first_word", "same_fact_token", "same_answer_token"]
+
+
+def install_table(monkeypatch, lm, table):
+    """The model's top token after a text is the one the table names for it, otherwise a token that is no name.
+
+    Returns the calls, each the list of texts asked for in one call.
+    """
+    calls = []
+    wrong = lm.tokenizer("a", add_special_tokens=False).input_ids[0]
+
+    def top(model, texts, **_):
+        calls.append(list(texts))
+        return [table.get(t, wrong) for t in texts]
+
+    monkeypatch.setattr(filters, "top_next_tokens", top)
+    return calls
+
+
+def token_of(lm, word):
+    return lm.tokenizer(word, add_special_tokens=False).input_ids[0]
+
+
+@pytest.fixture
+def novel(offline, monkeypatch, tiny_lm):
+    """The offline commands on the four questions of `novel_questions`, all known to the model."""
+    questions = novel_questions()
+    monkeypatch.setattr(stage0, "load_questions", lambda path, **kw: offline.load_questions.append(kw) or list(questions))
+    install_known(monkeypatch, tiny_lm, questions, {0, 1, 2, 3})
+    offline.questions = questions
+    offline.order = [q.uid for q in sample(questions, 4)]  # the order a shard is cut from
+    return offline
+
+
+def read(path) -> dict:
+    return json.loads(Path(path).read_text())
+
+
+def test_count_default_output_keeps_its_old_keys_and_adds_the_new_ones(offline, tmp_path, capsys):
+    out = tmp_path / "c.json"
+    assert run(capsys, "count", "--model", "pythia", "--format", "float32", "--sample", "6", "--out", str(out))[0] == 0
+    result = read(out)
+    assert set(result) == OLD_COUNT_KEYS | NEW_COUNT_KEYS  # in particular, no "pairs" key outside --filter-only
+    assert result["examples"] == 0 and result["shard"] is None
+    assert result["kept_uids"] == sorted(result["kept_uids"]) and isinstance(result["code_version"], str)
+    assert set(result["library_versions"]) == {"python", "torch", "transformers"}
+    assert [step[0] for step in result["question_funnel"]] == QUESTION_STEPS  # no "no_examples" step by default
+    assert [step[0] for step in result["pair_funnel"]] == PAIR_STEPS
+    assert phases_of(tmp_path / "c.json.phases.jsonl") == ["download", "load", "filter", "pair"]
+
+
+def test_count_result_kept_uids_are_the_questions_that_passed_the_filters(tiny_lm, monkeypatch, tmp_path):
+    questions = novel_questions()
+    install_known(monkeypatch, tiny_lm, questions, {3, 1})
+    result = count(tiny_lm, questions, PhaseLog(tmp_path / "p.jsonl"))
+    assert result["kept_uids"] == [1, 3]
+    assert (result["examples"], result["shard"]) == (0, None)
+    assert "pairs" not in result
+    json.dumps(result)
+
+
+def test_count_with_examples_passes_prefixes_and_short_name_rule(tiny_lm, monkeypatch, tmp_path):
+    # question 2 has the aliases ("then", "the"): the model's answer "the" is a short alias of it
+    questions = [dataclasses.replace(q, answer_aliases=("then", "the")) if q.uid == 2 else q for q in novel_questions()]
+    prefixes = build_prefixes(questions, questions, shots=1, seed=3)
+    assert set(prefixes) == {0, 1, 2, 3}
+    table = {}
+    for q in questions:
+        said = "the" if q.uid == 2 else q.answer
+        table[prefixes[q.uid].two_step + q.prompt] = token_of(tiny_lm, said)
+        table[prefixes[q.uid].step1 + q.step1_prompt] = token_of(tiny_lm, q.fact)
+        table[prefixes[q.uid].step2 + q.step2_prompt] = token_of(tiny_lm, q.answer)
+    calls = install_table(monkeypatch, tiny_lm, table)
+    built = []
+    real_build = stage0.build_prefixes
+    monkeypatch.setattr(stage0, "build_prefixes", lambda qs, pool, **kw: built.append((qs, pool, kw)) or real_build(qs, pool, **kw))
+    result = count(tiny_lm, questions, PhaseLog(tmp_path / "p.jsonl"), seed=3, examples=1, pool=questions)
+    assert built == [(questions, questions, {"shots": 1, "seed": 3})]
+    assert result["examples"] == 1 and result["seed"] == 3
+    # the model is asked prefix + prompt, in the sample's order; question 2 is gone after the first step
+    assert calls[0] == [prefixes[q.uid].two_step + q.prompt for q in questions]
+    assert calls[1] == [prefixes[q.uid].step1 + q.step1_prompt for q in questions if q.uid != 2]
+    assert calls[2] == [prefixes[q.uid].step2 + q.step2_prompt for q in questions if q.uid != 2]
+    assert [step[0] for step in result["question_funnel"]] == ["no_examples", *QUESTION_STEPS]
+    assert {step[0]: step[1] for step in result["question_funnel"]}["two_step_wrong"] == 1
+    assert result["kept_uids"] == [0, 1, 3]
+    assert result["survivors"] == 2  # three kept, one pair
+
+
+def test_count_with_examples_default_pool_is_the_questions_themselves(tiny_lm, monkeypatch, tmp_path):
+    questions = novel_questions()
+    install_table(monkeypatch, tiny_lm, {})
+    result = count(tiny_lm, questions, PhaseLog(tmp_path / "p.jsonl"), examples=2)
+    assert result["question_funnel"][0][:2] == ("no_examples", 0)  # every question found two examples in the pool
+
+
+def test_shard_selects_every_kth_question_and_shards_partition_the_sample(novel, tmp_path, capsys):
+    for k in (2, 3):
+        shards = []
+        for i in range(k):
+            out = tmp_path / f"s{k}-{i}.json"
+            argv = ("count", "--model", "pythia", "--format", "float32", "--sample", "4", "--filter-only", "--shard", f"{i}/{k}")
+            assert run(capsys, *argv, "--out", str(out))[0] == 0
+            result = read(out)
+            assert result["shard"] == f"{i}/{k}"
+            assert result["kept_uids"] == sorted(novel.order[i::k])  # positions p with p % k == i of the sampled order
+            assert result["sample_size"] == len(novel.order[i::k])
+            shards.append(result["kept_uids"])
+        assert sorted(uid for shard in shards for uid in shard) == [0, 1, 2, 3]  # the union is the sample, with no repeats
+    # a shard past the end of a short sample is empty, and still a result
+    out = tmp_path / "empty.json"
+    assert run(capsys, "count", "--model", "pythia", "--format", "float32", "--sample", "2", "--filter-only", "--shard", "3/4", "--out", str(out))[0] == 0
+    assert read(out)["sample_size"] == 0 and read(out)["kept_uids"] == []
+
+
+def test_prefixes_do_not_depend_on_the_shard_count(tiny_lm, monkeypatch, tmp_path):
+    questions = novel_questions()
+    calls = install_table(monkeypatch, tiny_lm, {})
+    built = []
+    real_build = stage0.build_prefixes
+    monkeypatch.setattr(stage0, "build_prefixes", lambda qs, pool, **kw: built.append(qs) or real_build(qs, pool, **kw))
+    texts = {}  # shard layout -> the first texts asked: prefix + two-step prompt of each question in the shard
+    for layout in (None, (0, 2), (1, 2), (0, 3), (2, 3)):
+        calls.clear()
+        count(tiny_lm, questions, PhaseLog(tmp_path / "p.jsonl"), examples=2, pool=questions, shard=layout, filter_only=True)
+        texts[layout] = calls[0]
+    assert all(qs == questions for qs in built)  # always built for the whole sample
+    whole = dict(zip([q.uid for q in questions], texts[None], strict=True))
+    assert all(text.endswith(q.prompt) and len(text) > len(q.prompt) for q, text in zip(questions, texts[None], strict=True))
+    for i, k in [layout for layout in texts if layout is not None]:
+        assert texts[(i, k)] == [whole[q.uid] for p, q in enumerate(questions) if p % k == i]
+
+
+def test_filter_only_skips_pairing(novel, monkeypatch, tmp_path, capsys):
+    seen = spy_on_make_pairs(monkeypatch)
+    out = tmp_path / "f.json"
+    assert run(capsys, "count", "--model", "pythia", "--format", "float32", "--sample", "4", "--filter-only", "--out", str(out))[0] == 0
+    result = read(out)
+    assert seen == []
+    assert phases_of(tmp_path / "f.json.phases.jsonl") == ["download", "load", "filter"]
+    assert result["pairs"] is None and result["survivors"] is None and result["survival_rate"] is None
+    assert result["pair_funnel"] is None and result["pair_funnel_text"] is None
+    assert "survivors_by_split" not in result
+    assert result["kept_uids"] == [0, 1, 2, 3] and result["sample_size"] == 4
+    assert result["question_funnel_text"].splitlines()[-1] == "remaining: 4"
+    assert [step[0] for step in result["question_funnel"]] == QUESTION_STEPS
+    assert set(result) == (OLD_COUNT_KEYS | NEW_COUNT_KEYS | {"pairs"}) - {"survivors_by_split"}
+    lines = lines_of(tmp_path / "f.json.phases.jsonl")
+    assert result["seconds"] == [rec["seconds"] for rec in lines if rec["event"] == "end" and rec["phase"] == "filter"][0]
+
+
+@pytest.mark.parametrize(
+    ("extra", "named", "not_named"),
+    [
+        (["--final-test", "--examples", "2"], "--examples", "--shard"),
+        (["--final-test", "--shard", "0/2", "--filter-only"], "--shard", "--examples"),
+        (["--final-test", "--shard", "0/2"], "--shard", "--filter-only"),
+        (["--final-test", "--filter-only"], "--filter-only", "--shard"),
+        (["--sample", "6", "--shard", "0/2"], "--filter-only", "--final-test"),  # a shard cannot make pairs
+        (["--sample", "6", "--examples", "1", "--shard", "1/3"], "--filter-only", "--final-test"),
+    ],
+)
+def test_rejected_option_combinations(offline, tmp_path, capsys, extra, named, not_named):
+    out = tmp_path / "c.json"
+    out.write_text("old")  # even a --final-test that would be refused for an existing out is refused as a bad combination
+    code, printed, err = run(capsys, "count", "--model", "pythia", "--format", "float32", "--out", str(out), *extra)
+    assert code == 2 and named in err and not_named not in err and printed == ""
+    assert offline.fetch == [] and offline.download == [] and offline.load == [] and offline.load_questions == []
+    assert out.read_text() == "old" and not (tmp_path / "c.json.phases.jsonl").exists()
+
+
+def test_the_allowed_combinations_are_not_rejected(novel, tmp_path, capsys):
+    base = ("count", "--model", "pythia", "--format", "float32", "--sample", "4", "--out")
+    assert run(capsys, *base, str(tmp_path / "a.json"), "--examples", "1", "--filter-only")[0] == 0
+    assert run(capsys, *base, str(tmp_path / "b.json"), "--examples", "1", "--filter-only", "--shard", "1/2")[0] == 0
+    assert run(capsys, *base, str(tmp_path / "c.json"), "--examples", "1")[0] == 0
+    assert read(tmp_path / "c.json")["examples"] == 1 and read(tmp_path / "c.json")["shard"] is None
+
+
+def test_examples_never_load_test_questions(offline, tmp_path, capsys):
+    out = tmp_path / "c.json"
+    code, _, _ = run(capsys, "count", "--model", "pythia", "--format", "float32", "--sample", "100", "--examples", "1", "--out", str(out))
+    assert code == 0
+    assert offline.load_questions and all(not kw.get("allow_test", False) for kw in offline.load_questions)
+    # every question of the sample file has a partner to learn from, so the model really was given prefixed texts
+    assert [step[:2] for step in read(out)["question_funnel"]][0] == ["no_examples", 0]
+    prefixed = [text for text in offline.prompts if "\n" in text]
+    assert prefixed, "the filters should have been given texts with examples before them"
+    assert not [text for text in offline.prompts if any(m in text for m in TEST_SPLIT_MARKERS)]
+    # with two examples only two questions of the file can be served: the others leave at the first step
+    out2 = tmp_path / "c2.json"
+    assert run(capsys, "count", "--model", "pythia", "--format", "float32", "--sample", "100", "--examples", "2", "--out", str(out2))[0] == 0
+    assert read(out2)["question_funnel"][0][:2] == ["no_examples", 4]
+    assert all(not kw.get("allow_test", False) for kw in offline.load_questions)
+    assert not [text for text in offline.prompts if any(m in text for m in TEST_SPLIT_MARKERS)]
+
+
+def kept_file(path, **overrides):
+    """A shard result as `count --filter-only` writes it, as far as `pair` reads it."""
+    result = {
+        "model": "tiny",
+        "revision": "none",
+        "number_format": "float32",
+        "seed": 0,
+        "examples": 2,
+        "questions_sha256": "abc",
+        "shard": "0/2",
+        "sample_size": 3,
+        "kept_uids": [1],
+        "question_funnel": [["fact_in_prompt", 0, []], ["position", 0, []]],
+    }
+    result.update(overrides)
+    Path(path).write_text(json.dumps(result))
+    return str(path)
+
+
+def pair_argv(out, *inputs):
+    return ("pair", "--model", "pythia", "--format", "float32", "--out", str(out), *inputs)
+
+
+def test_pair_merges_shards_and_reports_survivors(novel, monkeypatch, tiny_lm, tmp_path, capsys):
+    install_known(monkeypatch, tiny_lm, novel.questions, {0, 1, 2})  # question 3 is lost at the first filter
+    files = []
+    for i in range(2):
+        files.append(str(tmp_path / f"shard{i}.json"))
+        argv = ("count", "--model", "pythia", "--format", "float32", "--sample", "4", "--filter-only", "--shard", f"{i}/2")
+        assert run(capsys, *argv, "--out", files[i])[0] == 0
+    shards = [read(f) for f in files]
+    assert sorted(uid for r in shards for uid in r["kept_uids"]) == [0, 1, 2]
+    novel.load_questions.clear()
+    novel.load.clear()
+    out = tmp_path / "merged" / "pairs.json"
+    code, printed, _ = run(capsys, *pair_argv(out, *files))
+    assert code == 0 and json.loads(printed) == read(out)
+    result = read(out)
+    # pairs are made on the union of the shards' kept questions, exactly as the one-process run makes them
+    expected = make_pairs([q for q in novel.questions if q.uid in {0, 1, 2}], seed=0)
+    expected = [[a.uid, b.uid] for a, b in expected]
+    assert result["pair_uids"] == expected and len(expected) == 1
+    assert {uid for pair in expected for uid in pair} <= set(shards[0]["kept_uids"]) | set(shards[1]["kept_uids"])
+    assert result["survivors"] == 2 and result["survival_rate"] == 2 / 4
+    assert result["survivors_by_split"] == {"train": 2}
+    assert result["sample_size"] == 4 and result["kept"] == 3
+    one_process = count(tiny_lm, novel.questions, PhaseLog(tmp_path / "x.jsonl"))
+    assert result["survivors"] == one_process["survivors"]
+    assert result["pair_funnel"] == json.loads(json.dumps(one_process["pair_funnel"]))
+    assert result["pair_funnel_text"] == one_process["pair_funnel_text"]
+    # the question funnel adds the removals of the shards, step by step, and drops the example prompts
+    assert [step[0] for step in result["question_funnel"]] == QUESTION_STEPS
+    assert result["question_funnel"] == [[name, removed] for name, removed, _ in one_process["question_funnel"]]
+    assert {step[0]: step[1] for step in result["question_funnel"]}["two_step_wrong"] == 1
+    for key in ("model", "revision", "number_format", "seed", "examples", "questions_sha256"):
+        assert result[key] == shards[0][key]
+    assert result["inputs"] == files
+    assert isinstance(result["code_version"], str) and set(result["library_versions"]) == {"python", "torch", "transformers"}
+    assert phases_of(tmp_path / "merged" / "pairs.json.phases.jsonl") == ["download", "load", "pair"]
+    assert novel.load == [("pythia", "float32")] and all(not kw.get("allow_test", False) for kw in novel.load_questions)
+    assert set(result) == {
+        "model", "revision", "number_format", "seed", "examples", "questions_sha256", "sample_size", "kept", "question_funnel",
+        "pair_funnel", "pair_funnel_text", "survivors", "survival_rate", "survivors_by_split", "pair_uids", "inputs",
+        "code_version", "library_versions",
+    }  # fmt: skip
+
+
+def test_pair_makes_pairs_across_shards(novel, tmp_path, capsys):
+    # one question per shard file: a pair can only come from putting the shards together
+    first, second = kept_file(tmp_path / "a.json", kept_uids=[0], shard="0/2"), kept_file(tmp_path / "b.json", kept_uids=[1], shard="1/2")
+    out = tmp_path / "pairs.json"
+    assert run(capsys, *pair_argv(out, first, second))[0] == 0
+    result = read(out)
+    expected = [[a.uid, b.uid] for a, b in make_pairs([q for q in novel.questions if q.uid in (0, 1)], seed=0)]
+    assert expected and result["pair_uids"] == expected
+    assert result["survivors"] == 2 and result["kept"] == 2
+    assert result["sample_size"] == 6  # 3 + 3, as the files say
+
+
+def test_pair_uses_the_seed_the_shards_were_run_with(novel, tmp_path, capsys):
+    # a seed whose pairing of the four questions differs from the pairing of seed 0
+    seed = next(n for n in range(1, 50) if make_pairs(novel.questions, seed=n) != make_pairs(novel.questions, seed=0))
+    files = [
+        kept_file(tmp_path / "a.json", kept_uids=[0, 1], shard="0/2", seed=seed),
+        kept_file(tmp_path / "b.json", kept_uids=[2, 3], shard="1/2", seed=seed),
+    ]
+    out = tmp_path / "p.json"
+    assert run(capsys, *pair_argv(out, *files))[0] == 0
+    expected = [[a.uid, b.uid] for a, b in make_pairs(novel.questions, seed=seed)]
+    other = [[a.uid, b.uid] for a, b in make_pairs(novel.questions, seed=0)]
+    assert expected != other and read(out)["pair_uids"] == expected and read(out)["seed"] == seed
+
+
+def test_count_refuses_a_shard_outside_its_range(tiny_lm, monkeypatch, tmp_path):
+    install_table(monkeypatch, tiny_lm, {})
+    for shard in ((2, 2), (0, 0), (-1, 2)):
+        with pytest.raises(ValueError, match="shard"):
+            count(tiny_lm, novel_questions(), PhaseLog(tmp_path / "p.jsonl"), shard=shard, filter_only=True)
+
+
+@pytest.mark.parametrize("field", ["model", "revision", "number_format", "seed", "examples", "questions_sha256"])
+def test_pair_refuses_mismatched_inputs(offline, tmp_path, capsys, field):
+    other = {"model": "other", "revision": "x", "number_format": "bfloat16", "seed": 1, "examples": 3, "questions_sha256": "def"}[field]
+    first = kept_file(tmp_path / "a.json", shard="0/2")
+    second = kept_file(tmp_path / "b.json", shard="1/2", **{field: other})
+    out = tmp_path / "p.json"
+    code, printed, err = run(capsys, *pair_argv(out, first, second))
+    assert code == 1 and f"differ in {field}" in err and printed == ""
+    assert not out.exists() and offline.fetch == [] and offline.load == []
+
+
+def test_pair_refuses_a_repeated_shard(offline, tmp_path, capsys):
+    out = tmp_path / "p.json"
+    twice = [kept_file(tmp_path / "a.json", shard="0/2"), kept_file(tmp_path / "b.json", shard="0/2", kept_uids=[3])]
+    code, _, err = run(capsys, *pair_argv(out, *twice))
+    assert code == 1 and "shard" in err and "0/2" in err
+    assert not out.exists() and offline.fetch == [] and offline.load == []
+    # the same file twice is a repeated shard too
+    code, _, err = run(capsys, *pair_argv(out, twice[0], twice[0]))
+    assert code == 1 and "shard" in err
+    # two results of unsharded runs are repeats of each other
+    unsharded = [kept_file(tmp_path / "c.json", shard=None), kept_file(tmp_path / "d.json", shard=None)]
+    assert run(capsys, *pair_argv(out, *unsharded))[0] == 1
+    assert not out.exists() and offline.load == []
+
+
+def test_pair_refuses_an_unreadable_or_incomplete_input(offline, tmp_path, capsys):
+    out = tmp_path / "p.json"
+    missing = tmp_path / "missing.json"
+    assert run(capsys, *pair_argv(out, str(missing)))[0] == 1
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json")
+    assert run(capsys, *pair_argv(out, str(broken)))[0] == 1
+    no_uids = kept_file(tmp_path / "n.json")
+    data = read(no_uids)
+    del data["kept_uids"]
+    Path(no_uids).write_text(json.dumps(data))
+    code, _, err = run(capsys, *pair_argv(out, no_uids))
+    assert code == 1 and "kept_uids" in err
+    assert not out.exists() and offline.fetch == []
+
+
+def test_pair_never_loads_test_questions(offline, tmp_path, capsys):
+    # uids 4 and 7 of the sample file are test questions: asking for one is an error, and they are never loaded
+    out = tmp_path / "p.json"
+    sneaky = kept_file(tmp_path / "t.json", kept_uids=[1, 4], shard="0/1")
+    code, _, err = run(capsys, *pair_argv(out, sneaky))
+    assert code == 1 and "[4]" in err and not out.exists()
+    assert offline.load_questions and all(not kw.get("allow_test", False) for kw in offline.load_questions)
+    assert not [p for p in offline.prompts if any(m in p for m in TEST_SPLIT_MARKERS)]
+    # a valid request also loads only train and development questions
+    offline.load_questions.clear()
+    fine = kept_file(tmp_path / "f.json", kept_uids=[1, 3], shard="0/1")
+    assert run(capsys, *pair_argv(out, fine))[0] == 0
+    assert offline.load_questions and all(not kw.get("allow_test", False) for kw in offline.load_questions)
 
 
 # --- check ------------------------------------------------------------------------------------
