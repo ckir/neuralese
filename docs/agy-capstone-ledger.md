@@ -1,0 +1,7 @@
+# agy capstone ledger
+
+One row per completed capstone review of committed code. The range's right end is the commit the review covered.
+
+| Date | Range | Rounds | Verdict | Evidence | Discarded below the floor (anti-sweep) |
+|---|---|---|---|---|---|
+| 2026-12-12 | `0477521..9538cf5` | 7 (round 7 authorized by the owner past the cap of 6) | GREEN, confirmed by the owner 2026-12-12 | Fold commits: d16b163, a691aa6, f067f90, fe6a483, 9040838, a06f6e3 (round 1); d53276f, 6a71070, 969baff, 937cc08 (round 2); 1d7852b, 7cd6c31, 37802f8 (round 3); e931b8f, c141a53, f4c4ce8 (round 4); 5b01d6e (round 5); 8b58eb6, 9538cf5 (round 7, owner rulings 2026-12-12). Transcripts: `.clavity/scratch/neuralese-capstone/round1.md` to `round7.md`; round 7 design consult `.clavity/scratch/neuralese-round7/agy-analysis.md`. Round 7 ran in the same agy session as its design consult (isolation stamp SHARED-CONTEXT); independent evidence: driver-written tests, 567 passed / 1 skipped, and a check over all 36,302 non-test questions (fact names unchanged; answer names changed on exactly 142, all now empty). | BS-2: `fetch_pinned` with a sub-path name, unreachable because every caller passes "TwoHopFact.csv" (`src/neuralese/stage0.py`). BS-3: `<artifact>.record.json` being a directory, unreachable because only `write_record` creates it, as a file. BS-4: `stage0 pair` on shard JSON with `examples: null`, unreachable because only `count` writes shards and writes `examples` as an int. |
