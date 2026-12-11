@@ -1,5 +1,6 @@
 """The comparison rule: a translator beats another score only by more than the noise."""
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -27,7 +28,10 @@ def _paired(a: Sequence[float], b: Sequence[float]) -> torch.Tensor:
         raise ValueError(f"a and b must have the same length, got {len(a)} and {len(b)}")
     if len(a) == 0:
         raise ValueError("a and b must not be empty")
-    return torch.tensor(list(a), dtype=torch.float64) - torch.tensor(list(b), dtype=torch.float64)
+    first, second = torch.tensor(list(a), dtype=torch.float64), torch.tensor(list(b), dtype=torch.float64)
+    if not (first.isfinite().all() and second.isfinite().all()):
+        raise ValueError("a and b must be finite")
+    return first - second
 
 
 def seed_figure(per_seed_scores: Sequence[float], *, deterministic: bool = False) -> float:
@@ -36,6 +40,8 @@ def seed_figure(per_seed_scores: Sequence[float], *, deterministic: bool = False
         return 0.0
     if len(per_seed_scores) < 3:
         raise ValueError("at least three seeds")
+    if not all(math.isfinite(score) for score in per_seed_scores):
+        raise ValueError("seed scores must be finite")
     return float(max(per_seed_scores) - min(per_seed_scores))
 
 

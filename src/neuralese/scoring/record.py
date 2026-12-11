@@ -2,6 +2,8 @@
 
 import json
 import math
+import os
+import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -73,6 +75,10 @@ def _check_headline(n_items: int, translator: float, comparisons: tuple[Comparis
             raise ValueError(f"comparison {comparison.name}: unknown rule {comparison.rule!r}")
         if not math.isclose(comparison.margin, comparison.translator - comparison.other, rel_tol=1e-9, abs_tol=1e-9):
             raise ValueError(f"comparison {comparison.name}: margin {comparison.margin!r} is not translator - other")
+        if not all(math.isfinite(figure) and figure >= 0 for figure in (comparison.seed_figure, comparison.item_figure)):
+            raise ValueError(
+                f"comparison {comparison.name}: seed_figure and item_figure must be finite and not negative"
+            )
         if comparison.passed != _derived_passed(comparison):
             raise ValueError(f"comparison {comparison.name}: passed does not match its margin")
 
@@ -186,9 +192,15 @@ def write_final(record: ScoreRecord, directory: Path) -> Path:
         raise ValueError(f"only test-split records are written as final, got {record.split!r}")
     text = to_json(record)  # before the file exists: a failure here must leave nothing behind
     path = directory / (record.what.replace("/", "_") + ".final.json")
+    directory.mkdir(parents=True, exist_ok=True)
+    descriptor, name = tempfile.mkstemp(dir=directory, prefix=path.name + ".", suffix=".part")
+    temp = Path(name)
     try:
-        with open(path, "x") as handle:
+        with os.fdopen(descriptor, "w") as handle:
             handle.write(text)
+        os.link(temp, path)  # whole or not at all; FileExistsError when the final score exists
     except FileExistsError:
         raise FinalExistsError(f"{path} already exists; a final score is written once") from None
+    finally:
+        temp.unlink(missing_ok=True)
     return path

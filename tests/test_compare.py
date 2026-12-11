@@ -111,3 +111,17 @@ def test_comparison_fields_and_unknown_rule():
     assert c.other == pytest.approx(1 / 3)
     with pytest.raises(ValueError):
         compare("direct", "baseline", [1], [0], deterministic=True, rule="nope")
+
+
+def test_seed_figure_rejects_nan():
+    with pytest.raises(ValueError, match="seed scores must be finite"):
+        seed_figure([0.5, float("nan"), 0.6])
+    with pytest.raises(ValueError, match="seed scores must be finite"):
+        seed_figure([0.5, 0.6, float("inf")])
+
+
+def test_paired_figures_reject_nan():
+    with pytest.raises(ValueError, match="a and b must be finite"):
+        item_figure([1.0, float("nan")], [0.0, 0.0])
+    with pytest.raises(ValueError, match="a and b must be finite"):
+        compare("x", "baseline", [1.0, 1.0], [0.0, float("nan")], per_seed_scores=[0.1, 0.1, 0.1])

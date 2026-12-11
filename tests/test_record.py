@@ -505,3 +505,25 @@ def test_record_rejects_an_unknown_rule():
     odd = _comparison("direct", "baseline", passed=True, rule="beat")
     with pytest.raises(ValueError, match="comparison direct: unknown rule 'beat'"):
         _record([odd, _comparison("random", "control", passed=True)])
+
+
+def test_record_rejects_a_negative_noise_figure():
+    message = "comparison direct: seed_figure and item_figure must be finite and not negative"
+    for change in ({"seed_figure": -0.5}, {"item_figure": -0.5}, {"seed_figure": float("nan")}, {"item_figure": float("inf")}):
+        bad = replace(_comparison("direct", "baseline", passed=True), **change)
+        with pytest.raises(ValueError, match=message):
+            _record([bad, _comparison("random", "control", passed=True)])
+
+
+def test_write_final_creates_the_folder(tmp_path):
+    rec = _record(_passing(), split="test")
+    path = write_final(rec, tmp_path / "a" / "b")
+    assert path.parent == tmp_path / "a" / "b" and json.loads(path.read_text()) == json.loads(to_json(rec))
+
+
+def test_write_final_leaves_no_temporary_file(tmp_path):
+    rec = _record(_passing(), split="test")
+    write_final(rec, tmp_path)
+    with pytest.raises(FinalExistsError):
+        write_final(rec, tmp_path)
+    assert [p.name for p in tmp_path.iterdir()] == ["messages_transfer_target.final.json"]
