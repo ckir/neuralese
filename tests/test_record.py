@@ -554,3 +554,21 @@ def test_write_final_leaves_nothing_when_the_write_fails(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         write_final(rec, tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_record_rejects_a_non_finite_part():
+    for value in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError, match=r"part 'seen' must be finite, got "):
+            make_record(
+                what="messages/transfer/target",
+                split="development",
+                n_items=8,
+                translator=0.8,
+                comparisons=_passing(),
+                deciding="overall",
+                parts={"held-out": 0.75, "seen": value},
+                model={"id": "tiny-model", "revision": "abc123"},
+                data_sha256="0" * 64,
+                number_format="float32",
+                seeds=(0, 1, 2),
+            )

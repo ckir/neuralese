@@ -5,6 +5,7 @@ import math
 import os
 import tempfile
 from dataclasses import asdict, dataclass
+from numbers import Real
 from pathlib import Path
 
 from neuralese.provenance import code_version, library_versions
@@ -120,6 +121,9 @@ def make_record(
             )
     _require_baseline_and_control(comparisons)
     _check_headline(n_items, translator, comparisons)
+    for name, value in parts.items():
+        if isinstance(value, Real) and not math.isfinite(value):  # a non-number is left alone
+            raise ValueError(f"part {name!r} must be finite, got {value!r}")
     return ScoreRecord(
         what=what,
         split=split,
