@@ -423,3 +423,152 @@ def test_clean_names_leave_common_first_word_unchanged(tiny_lm):
     for clean in (False, True):
         kept, f = filter_pairs(tiny_lm, [common], clean_names=clean)
         assert kept == [] and f.steps[0][:2] == ("common_first_word", 1)
+
+
+# --- answers and facts that the prompt names, and the predictions the filter saw -----------------
+
+CLEAN_STEPS = ["fact_in_prompt", "answer_in_prompt", "position", "two_step_wrong", "step1_wrong", "step2_wrong"]
+
+
+def step_counts(funnel):
+    return {n: k for n, k, _ in funnel.steps}
+
+
+def test_fact_name_in_prompt_is_removed_with_clean_names(tiny_lm, monkeypatch):
+    # the full name "Charlotte Smith" is not in the prompt, its short name "Smith" is
+    q = make(1, fact="Charlotte Smith", prompt="Q1 by Smith the author of the novel Hamlet1 was born in")
+    install_fake(monkeypatch, tiny_lm, knows(q, one="Smith"))
+    kept, funnel = filter_questions(tiny_lm, [q])
+    assert kept == [q] and step_counts(funnel)["fact_in_prompt"] == 0
+    kept, funnel = filter_questions(tiny_lm, [q], clean_names=True)
+    assert kept == [] and funnel.steps[0] == ("fact_in_prompt", 1, [q.prompt])
+    assert step_counts(funnel) == {name: (1 if name == "fact_in_prompt" else 0) for name in CLEAN_STEPS}
+
+
+def test_fact_in_prompt_with_clean_names_looks_in_the_prefixed_text_and_skips_generic_words(tiny_lm, monkeypatch):
+    # a mention of the short name in the example prefix counts, as the model reads it
+    in_prefix = make(2, fact="Charlotte Smith")
+    # "University" alone is not a name that counts, so the generic word in the prompt is no leak
+    generic = make(3, fact="Harvard University", prompt="Q3 the University of the novel Hamlet3 was born in")
+    prefixes = {2: prefixed(two="smith wrote.\n"), 3: prefixed(two="A3 cat.\n", one="B3 cat.\n", second="C3 cat.\n")}
+    table = {
+        "A3 cat.\n" + generic.prompt: "Dune",
+        "B3 cat.\n" + generic.step1_prompt: "Harvard",
+        "C3 cat.\n" + generic.step2_prompt: "Dune",
+    }
+    install_fake(monkeypatch, tiny_lm, table)
+    kept, funnel = filter_questions(tiny_lm, [in_prefix, generic], prefixes=prefixes, clean_names=True)
+    assert kept == [generic]
+    assert funnel.steps[1] == ("fact_in_prompt", 1, [in_prefix.prompt])
+
+
+def test_answer_in_prompt_is_removed_with_clean_names(tiny_lm, monkeypatch):
+    q = make(1, answer="Somalia", prompt="Q1 The president of Somalia was born in the country of", phrase="president of Somalia")
+    by_alias = make(2, answer="Dune", aliases=("Dune", "Duneland"), prompt="Q2 the duneland author of the novel Hamlet2 was born in")
+    clear = make(3)
+    table = {**knows(clear), **knows(q, second="Somalia", two="Somalia"), **knows(by_alias)}
+    install_fake(monkeypatch, tiny_lm, table)
+    kept, funnel = filter_questions(tiny_lm, [q, by_alias, clear])
+    assert kept == [q, by_alias, clear] and "answer_in_prompt" not in [n for n, _, _ in funnel.steps]
+    kept, funnel = filter_questions(tiny_lm, [q, by_alias, clear], clean_names=True)
+    assert kept == [clear]
+    assert [n for n, _, _ in funnel.steps] == CLEAN_STEPS
+    assert funnel.steps[1] == ("answer_in_prompt", 2, [q.prompt, by_alias.prompt])
+    assert funnel.start == 3 and funnel.remaining() == 1
+
+
+def test_answer_in_prompt_looks_at_the_bare_prompt_and_follows_no_examples(tiny_lm, monkeypatch):
+    # an example's answer in the prefix is no leak of this question's answer; the step comes after no_examples
+    q = make(1, answer="Dune")
+    unlisted = make(2)
+    prefixes = {1: prefixed(two="Q9 someone was born in Dune.\n", one="B1 cat.\n", second="C1 cat.\n")}
+    table = {
+        prefixes[1].two_step + q.prompt: "Dune",
+        prefixes[1].step1 + q.step1_prompt: "France",
+        prefixes[1].step2 + q.step2_prompt: "Dune",
+    }
+    install_fake(monkeypatch, tiny_lm, table)
+    kept, funnel = filter_questions(tiny_lm, [q, unlisted], prefixes=prefixes, clean_names=True)
+    assert kept == [q]
+    assert [n for n, _, _ in funnel.steps] == ["no_examples", *CLEAN_STEPS]
+    assert [k for _, k, _ in funnel.steps] == [1, 0, 0, 0, 0, 0, 0]
+
+
+def test_without_clean_names_steps_are_as_before(tiny_lm, monkeypatch):
+    # the answer is in the prompt, the fact is named only by its last word: neither removes a question
+    q = make(1, fact="Charlotte Smith", answer="Dune", prompt="Q1 Smith wrote Dune and was born in", phrase="Smith wrote")
+    install_fake(monkeypatch, tiny_lm, knows(q, one="Smith"))
+    for kwargs in ({}, {"clean_names": False}, {"prefixes": {1: prefixed(two="", one="", second="")}}):
+        kept, funnel = filter_questions(tiny_lm, [q], **kwargs)
+        assert kept == [q]
+        assert "answer_in_prompt" not in [n for n, _, _ in funnel.steps]
+        assert step_counts(funnel)["fact_in_prompt"] == 0
+    # the full name, even inside a longer word, still removes it, as before
+    full = make(2, fact="Iran", prompt="Q2 the author of the novel Hamlet2 was born in Tirana")
+    install_fake(monkeypatch, tiny_lm, {})
+    kept, funnel = filter_questions(tiny_lm, [full])
+    assert kept == [] and funnel.steps[0] == ("fact_in_prompt", 1, [full.prompt])
+
+
+def test_predictions_are_recorded_for_every_prompt_run(tiny_lm, monkeypatch):
+    fact_named = make(1, prompt="Q1 the author of the novel France was born in", phrase="novel France")
+    no_place = unplaced(2)
+    two_wrong, step1_wrong, step2_wrong, good = make(3), make(4), make(5), make(6)
+    table = {}
+    table.update(knows(two_wrong, two="the"))
+    table.update(knows(step1_wrong, one="the"))
+    table.update(knows(step2_wrong, second="the"))
+    table.update(knows(good))
+    install_fake(monkeypatch, tiny_lm, table)
+    predictions: dict = {}
+    qs = [fact_named, no_place, two_wrong, step1_wrong, step2_wrong, good]
+    kept, _ = filter_questions(tiny_lm, qs, predictions=predictions)
+    assert kept == [good]
+    dune, france, the = ([token(tiny_lm, w), w] for w in ("Dune", "France", "the"))
+    assert predictions == {
+        3: {"two_step": the},
+        4: {"two_step": dune, "step1": the},
+        5: {"two_step": dune, "step1": france, "step2": the},
+        6: {"two_step": dune, "step1": france, "step2": dune},
+    }
+    assert all(isinstance(value[0], int) and isinstance(value[1], str) for fields in predictions.values() for value in fields.values())
+    # the same with clean names and prefixes; a question with no entry in `prefixes` ran no prompt
+    with_prefix = {q.uid: prefixed(two=f"A{q.uid} cat.\n", one=f"B{q.uid} cat.\n", second=f"C{q.uid} cat.\n") for q in qs[2:]}
+    prefixed_table = {}
+    for q in qs[2:]:
+        prefixed_table.update({f"A{q.uid} cat.\n" + q.prompt: table[q.prompt], f"B{q.uid} cat.\n" + q.step1_prompt: table[q.step1_prompt]})
+        prefixed_table[f"C{q.uid} cat.\n" + q.step2_prompt] = table[q.step2_prompt]
+    install_fake(monkeypatch, tiny_lm, prefixed_table)
+    again: dict = {}
+    kept, _ = filter_questions(tiny_lm, qs, prefixes=with_prefix, clean_names=True, predictions=again)
+    assert kept == [good] and again == {uid: fields for uid, fields in predictions.items() if uid >= 3}
+
+
+def test_predictions_are_not_needed_and_not_touched_by_default(tiny_lm, monkeypatch):
+    q = make(1)
+    install_fake(monkeypatch, tiny_lm, knows(q))
+    assert filter_questions(tiny_lm, [q])[0] == [q]
+    predictions: dict = {}
+    install_fake(monkeypatch, tiny_lm, {})
+    assert filter_questions(tiny_lm, [], predictions=predictions)[0] == [] and predictions == {}
+
+
+def test_generic_short_fact_names_do_not_collide_in_pairs(tiny_lm):
+    # the facts differ in their first word; their last word, "University", is the same unknown token
+    universities = pair_of(10, {"fact": "cat University", "answer": "mat"}, {"fact": "on University", "answer": "then"})
+    kept, f = filter_pairs(tiny_lm, [universities])
+    assert kept == [] and step_counts(f)["same_fact_token"] == 1
+    kept, f = filter_pairs(tiny_lm, [universities], clean_names=True)
+    assert kept == [universities] and [(n, k) for n, k, _ in f.steps] == [("common_first_word", 0), ("same_fact_token", 0), ("same_answer_token", 0)]
+    # the same first word still collides
+    same = pair_of(20, {"fact": "cat University", "answer": "mat"}, {"fact": "cat College", "answer": "then"})
+    assert filter_pairs(tiny_lm, [same], clean_names=True)[0] == []
+
+
+def test_fact_shorter_than_three_characters_in_the_prompt_is_still_removed_with_clean_names(tiny_lm, monkeypatch):
+    # names_in_text never reports a name under 3 characters; the full-name check of today still catches it
+    q = make(1, fact="UK", prompt="Q1 the author of the novel Hamlet1 born in the UK was born in")
+    install_fake(monkeypatch, tiny_lm, {})
+    for clean in (False, True):
+        kept, funnel = filter_questions(tiny_lm, [q], clean_names=clean)
+        assert kept == [] and funnel.steps[0] == ("fact_in_prompt", 1, [q.prompt])

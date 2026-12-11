@@ -613,7 +613,9 @@ def test_count_with_examples_uses_category_prefixes_and_clean_names(tiny_lm, mon
     assert calls[0] == [prefix.two_step + q.prompt for q in questions[1:]]
     assert calls[1] == [prefix.step1 + q.step1_prompt for q in questions[1:] if q.uid != 2]
     assert calls[2] == [prefix.step2 + q.step2_prompt for q in questions[1:] if q.uid != 2]
-    assert [step[0] for step in result["question_funnel"]] == ["no_examples", *QUESTION_STEPS]
+    assert [step[0] for step in result["question_funnel"]] == [
+        "no_examples", "fact_in_prompt", "answer_in_prompt", *QUESTION_STEPS[1:]
+    ]
     assert {step[0]: step[1] for step in result["question_funnel"]}["no_examples"] == 1
     assert {step[0]: step[1] for step in result["question_funnel"]}["two_step_wrong"] == 1
     assert result["kept_uids"] == [1, 3]

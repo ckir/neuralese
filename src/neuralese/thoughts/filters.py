@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from neuralese.thoughts.examples import Prefixes
 from neuralese.thoughts.model import LoadedModel, top_next_tokens
-from neuralese.thoughts.names import COMMON_FIRST_WORDS, clean_names_of, first_word, names_in_text  # noqa: F401  (re-exported)
+from neuralese.thoughts.names import COMMON_FIRST_WORDS, clean_names_of, first_word, names_in_text  # noqa: F401  (first_word is re-exported)
 from neuralese.thoughts.positions import PositionError, phrase_end
 from neuralese.thoughts.questions import Question, fact_names
 
@@ -56,10 +56,12 @@ def first_tokens(lm: LoadedModel, names: Iterable[str]) -> set[int]:
     return ids
 
 
-def _top_is_in(lm: LoadedModel, items: list[tuple[Question, str]], accepted: dict[int, set[int]]) -> list[bool]:
-    """For each (question, prompt): is the model's top next token after the prompt one of the question's accepted tokens."""
+def _top_is_in(
+    lm: LoadedModel, items: list[tuple[Question, str]], accepted: dict[int, set[int]]
+) -> list[tuple[bool, int]]:
+    """For each (question, prompt): is the model's top next token after the prompt one of the question's accepted tokens, and that token."""
     tops = top_next_tokens(lm, [prompt for _, prompt in items]) if items else []
-    return [top in accepted[q.uid] for (q, _), top in zip(items, tops, strict=True)]
+    return [(top in accepted[q.uid], top) for (q, _), top in zip(items, tops, strict=True)]
 
 
 def _record(funnel: Funnel, name: str, removed: list[str]) -> None:
@@ -72,6 +74,7 @@ def filter_questions(
     *,
     prefixes: dict[int, Prefixes] | None = None,
     clean_names: bool = False,
+    predictions: dict | None = None,
 ) -> tuple[list[Question], Funnel]:
     """Keep the questions whose fact the model demonstrably knows, step by step.
 
@@ -86,7 +89,15 @@ def filter_questions(
     no entry, and the model is given each entry's prefix before the matching prompt; `fact_in_prompt`
     and `position` look at the two-step prompt with its prefix in front of it, since that is the text
     the model reads. With `clean_names`, the answer aliases and the names of the fact that count as right
-    are cut to `clean_names_of` them.
+    are cut to `clean_names_of` them, and two things change before the model is asked: `fact_in_prompt`
+    also removes a question when any of the clean names of its fact (`fact_names`) occurs as a whole word
+    in that text (`names_in_text`), on top of the full-name check, and a step `answer_in_prompt`, right after it, removes a question when
+    a clean name of its answer (the aliases and the answer) occurs as a whole word in its bare prompt (an
+    example's own answer in a prefix is not a leak of this one's).
+
+    With `predictions` (a dict the caller owns) it is filled as `predictions[uid][field] = [token_id,
+    token_text]` for every prompt that was asked, field "two_step", "step1" or "step2", so a question
+    removed at `two_step_wrong` has only the first.
     """
     funnel = Funnel(start=len(questions), steps=[])
     alive = list(questions)
@@ -98,9 +109,20 @@ def filter_questions(
     def asked(q: Question, prompt: str, field: str) -> str:
         return prompt if prefixes is None else getattr(prefixes[q.uid], field) + prompt
 
-    stated = [q.fact.lower() in asked(q, q.prompt, "two_step").lower() for q in alive]
+    def fact_stated(q: Question) -> bool:
+        text = asked(q, q.prompt, "two_step")
+        if q.fact.lower() in text.lower():
+            return True
+        return clean_names and bool(names_in_text(clean_names_of(fact_names(q)), text))
+
+    stated = [fact_stated(q) for q in alive]
     _record(funnel, "fact_in_prompt", [q.prompt for q, gone in zip(alive, stated, strict=True) if gone])
     alive = [q for q, gone in zip(alive, stated, strict=True) if not gone]
+
+    if clean_names:
+        leaked = [bool(names_in_text([*clean_names_of(q.answer_aliases), q.answer], q.prompt)) for q in alive]
+        _record(funnel, "answer_in_prompt", [q.prompt for q, gone in zip(alive, leaked, strict=True) if gone])
+        alive = [q for q, gone in zip(alive, leaked, strict=True) if not gone]
 
     placed = []
     unplaced = []
@@ -118,14 +140,17 @@ def filter_questions(
     answers = {q.uid: first_tokens(lm, names(q.answer_aliases)) for q in alive}
     facts = {q.uid: first_tokens(lm, names(fact_names(q))) for q in alive}
 
-    for name, text_of, accepted in (
-        ("two_step_wrong", lambda q: asked(q, q.prompt, "two_step"), answers),
-        ("step1_wrong", lambda q: asked(q, q.step1_prompt, "step1"), facts),
-        ("step2_wrong", lambda q: asked(q, q.step2_prompt, "step2"), answers),
+    for name, field, text_of, accepted in (
+        ("two_step_wrong", "two_step", lambda q: asked(q, q.prompt, "two_step"), answers),
+        ("step1_wrong", "step1", lambda q: asked(q, q.step1_prompt, "step1"), facts),
+        ("step2_wrong", "step2", lambda q: asked(q, q.step2_prompt, "step2"), answers),
     ):
-        right = _top_is_in(lm, [(q, text_of(q)) for q in alive], accepted)
-        _record(funnel, name, [q.prompt for q, ok in zip(alive, right, strict=True) if not ok])
-        alive = [q for q, ok in zip(alive, right, strict=True) if ok]
+        results = _top_is_in(lm, [(q, text_of(q)) for q in alive], accepted)
+        if predictions is not None:
+            for q, (_, top) in zip(alive, results, strict=True):
+                predictions.setdefault(q.uid, {})[field] = [top, lm.tokenizer.decode([top])]
+        _record(funnel, name, [q.prompt for q, (ok, _) in zip(alive, results, strict=True) if not ok])
+        alive = [q for q, (ok, _) in zip(alive, results, strict=True) if ok]
     return alive, funnel
 
 
