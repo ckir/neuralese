@@ -129,12 +129,16 @@ neuralese thoughts score        full evaluation with baselines and controls
   forward pass, and how many two-step questions (stage 3) survive every stage 3 filter. Stage 0 uses
   only the training and development questions; the test questions are set aside first and not touched.
 - Selection rule: among models that stay inside the memory and time limits, take the one that leaves
-  the most surviving two-step questions. If none leaves at least 200 across training and development
-  after all filters, stop and ask the owner; the ways forward then (the gated Gemma model, a different question source, or shipping the messages half with
+  the most surviving two-step questions. If none leaves at least 400 across training and development
+  after all filters, with at least 160 of them outside the two largest categories, stop and ask the owner
+  (owner ruling 2026-12-11). Those two categories are the two with the most training and development
+  survivors (ties broken alphabetically); they are named in the stage 0 record before any test question
+  is read, and stay fixed for the rest of the project; the ways forward then (the gated Gemma model, a different question source, or shipping the messages half with
   an honest "this model does not think in steps" result) are theirs to choose.
 - Only after the model is fixed are the test questions put through the same filters. Filtering runs the
   model on a question to see whether it knows the answers; it reads nothing from the translator, and no
-  choice is made from the result. If fewer than 100 test questions survive, stop and ask the owner.
+  choice is made from the result. If fewer than 100 test questions survive, or fewer than 40
+  outside the two categories named above, stop and ask the owner.
 - Pick the thoughts model from those numbers. Default expectation is Qwen 2.5 1.5B with Pythia 410M as
   the fast development model. Gemma 2 2B is considered only if both fall short, and then the owner is
   asked first because it needs their licence acceptance. In 32-bit format its weights alone are about
@@ -337,8 +341,14 @@ target; the listener must pick it.
   Detectors are fitted on training questions only.
 - **Detectors must not do the thinking themselves.** They are kept to the simplest kind (a single linear
   map), and their test questions use question wordings and relations not seen when fitting them.
-- **Stop condition.** The stage 0 floors apply (200 across training and development, 100 in test). Below
-  them, stop and report to the owner: the model does not think in steps often enough to test.
+- **Stop condition.** The stage 0 floors apply (400 across training and development with 160 outside the
+  two named categories; 100 in test with 40 outside them). Below them, stop and report to the owner: the
+  model does not think in steps often enough to test.
+- **Concentration (owner ruling 2026-12-11).** The Swapped headline passes only if it passes both on all
+  test questions and on the test questions outside the two categories named in stage 0, at the same
+  development-chosen layer; passing on all questions but not without the two is a fail. Every result is
+  also reported per category and per first-step relation, with no pass condition attached. Detector
+  results on the held-out relations are reported per relation.
 - **Outputs.** `thoughts translate` prints one line per layer; `--json` gives the readouts, strengths and
   control values as JSON.
 
@@ -398,6 +408,7 @@ target; the listener must pick it.
 
 ## Owner rulings after stage 0
 
+- 2026-12-11 (later): the thoughts half was resumed on a rented GPU with worked examples (`docs/measurements/2026-12-stage0-gpu.md`). After agy and the controller negotiated it, the owner accepted a bar with two parts and a pass rule for stage 3, and chose the numbers: training and development at least 400 survivors with 160 outside the two largest categories, test at least 100 with 40 outside them (see the selection rule, the test filter and the stage 3 stop condition and concentration rule).
 - 2026-12-11: stage 0 found 0 of 506 sampled questions that either candidate model answers under the stage 0 rule (floor: 200); see `docs/measurements/2026-12-stage0.md`. The owner ruled: build the messages half (stage 2) now and park the thoughts half (stages 3 and 4). Stage 2 does not depend on the thoughts model.
 
 ## Stand-downs
