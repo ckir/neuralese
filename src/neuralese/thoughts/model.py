@@ -23,6 +23,8 @@ from neuralese import fetch, pins
 
 _DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
 
+_DEVICES = ("auto", "cpu", "cuda")
+
 CHECK_PROMPTS = ("The author of Dune was born in", "The capital of France is called")
 
 
@@ -33,6 +35,7 @@ class LoadedModel:
     model_id: str
     revision: str
     number_format: str  # "float32" | "bfloat16"
+    device: str = "cpu"  # "cpu" | "cuda": where the model was put
 
 
 @dataclass
@@ -48,11 +51,17 @@ class ModelUnavailable(RuntimeError):
     """The pinned model could not be loaded (no network, missing files, licence not accepted)."""
 
 
-def load_model(key: str, number_format: str) -> LoadedModel:
+def load_model(key: str, number_format: str, *, device: str = "auto") -> LoadedModel:
+    """Load a pinned model and put it on `device`: "cpu", "cuda", or "auto" (cuda when torch sees a GPU)."""
     if key not in pins.MODELS:
         raise ValueError(f"unknown model {key!r}; choose one of {sorted(pins.MODELS)}")
     if number_format not in _DTYPES:
         raise ValueError(f"unknown number format {number_format!r}; choose one of {sorted(_DTYPES)}")
+    if device not in _DEVICES:
+        raise ValueError(f"unknown device {device!r}; choose one of {list(_DEVICES)}")
+    if device == "cuda" and not torch.cuda.is_available():
+        raise ModelUnavailable("a GPU was requested but torch sees none (torch.cuda.is_available() is False)")
+    resolved = ("cuda" if torch.cuda.is_available() else "cpu") if device == "auto" else device
     model_id, revision = pins.MODELS[key]
     cache = fetch.cache_dir() / "models"
     try:
@@ -66,10 +75,22 @@ def load_model(key: str, number_format: str) -> LoadedModel:
             "if the model needs a licence, accept it on its Hugging Face page."
         ) from reason
     model.eval()
+    model = model.to(resolved)
     tokenizer.padding_side = "left"
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-    return LoadedModel(model, tokenizer, model_id, revision, number_format)
+    return LoadedModel(model, tokenizer, model_id, revision, number_format, resolved)
+
+
+def gpu_report(lm: LoadedModel) -> dict:
+    """Where the model ran and, on a GPU, which one and its peak allocated memory in MB (None on the CPU)."""
+    if lm.device == "cpu":
+        return {"device": lm.device, "gpu": None, "gpu_peak_mb": None}
+    return {
+        "device": lm.device,
+        "gpu": torch.cuda.get_device_name(0),
+        "gpu_peak_mb": round(torch.cuda.max_memory_allocated() / 2**20, 1),
+    }
 
 
 def _blocks(model: nn.Module) -> nn.ModuleList:

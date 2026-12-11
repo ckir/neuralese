@@ -7,6 +7,7 @@ from neuralese import pins
 
 # Kept here, not read from the model module, so that parsing arguments does not import torch.
 FORMATS = ("float32", "bfloat16")
+DEVICES = ("auto", "cpu", "cuda")
 
 
 def _positive_int(text: str) -> int:
@@ -33,6 +34,7 @@ def _shard(text: str) -> tuple[int, int]:
 def _add_model_arguments(parser: argparse.ArgumentParser, *, default: bool) -> None:
     parser.add_argument("--model", choices=sorted(pins.MODELS), default="pythia" if default else None, required=not default)
     parser.add_argument("--format", choices=FORMATS, default="float32" if default else None, required=not default)
+    parser.add_argument("--device", choices=DEVICES, default="auto", help="where to run the model (default auto: the GPU when there is one)")
 
 
 def _build_parser() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:

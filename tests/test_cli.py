@@ -78,3 +78,17 @@ def test_cli_pair_takes_several_inputs():
     parser, _ = cli._build_parser()
     args = parser.parse_args(["stage0", "pair", "--model", "qwen", "--format", "bfloat16", "--out", "o.json", "a.json", "b.json", "c.json"])
     assert (args.model, args.format, args.out, args.inputs, args.handler) == ("qwen", "bfloat16", "o.json", ["a.json", "b.json", "c.json"], "run_pair")
+
+
+def test_cli_every_command_has_a_device_option_defaulting_to_auto():
+    parser, _ = cli._build_parser()
+    tail = {
+        "check": [],
+        "measure": ["--model", "pythia", "--format", "float32", "--out", "x.json"],
+        "count": ["--model", "pythia", "--format", "float32", "--out", "x.json", "--sample", "3"],
+        "pair": ["--model", "pythia", "--format", "float32", "--out", "x.json", "a.json"],
+    }
+    for action, extra in tail.items():
+        assert parser.parse_args(["stage0", action, *extra]).device == "auto", action
+        for choice in ("auto", "cpu", "cuda"):
+            assert parser.parse_args(["stage0", action, *extra, "--device", choice]).device == choice, (action, choice)

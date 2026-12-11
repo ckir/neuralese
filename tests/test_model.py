@@ -1,3 +1,5 @@
+import dataclasses
+
 import pytest
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, GPT2Config, GPT2LMHeadModel
@@ -8,6 +10,7 @@ from neuralese.thoughts.model import (
     LoadedModel,
     ModelUnavailable,
     capture,
+    gpu_report,
     load_model,
     n_layers,
     read_out,
@@ -192,3 +195,76 @@ def test_self_check_names_a_broken_step(tiny_lm, monkeypatch):
         )
         with pytest.raises(AssertionError, match="replace"):
             self_check(tiny_lm)
+
+
+# --- the device ------------------------------------------------------------------------------
+
+
+class RecordingModel:
+    """Stands in for a loaded model: records what `.to(...)` is asked and what `.eval()` returns."""
+
+    def __init__(self):
+        self.moves = []
+
+    def eval(self):
+        return self
+
+    def to(self, device):
+        self.moves.append(device)
+        return self
+
+
+def install_fake_loaders(monkeypatch, tmp_path, tiny_lm, model):
+    monkeypatch.setenv("NEURALESE_CACHE", str(tmp_path))
+    calls = []
+    monkeypatch.setattr(AutoModelForCausalLM, "from_pretrained", lambda *a, **k: calls.append("model") or model)
+    monkeypatch.setattr(AutoTokenizer, "from_pretrained", lambda *a, **k: calls.append("tokenizer") or tiny_lm.tokenizer)
+    return calls
+
+
+def test_auto_without_gpu_stays_on_cpu(monkeypatch, tmp_path, tiny_lm):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    install_fake_loaders(monkeypatch, tmp_path, tiny_lm, tiny_lm.model)
+    lm = load_model("pythia", "float32")
+    assert lm.device == "cpu" and lm.model.device.type == "cpu"
+    assert load_model("pythia", "float32", device="auto").device == "cpu"
+    assert load_model("pythia", "float32", device="cpu").device == "cpu"
+
+
+def test_auto_with_gpu_moves_the_model_to_cuda(monkeypatch, tmp_path, tiny_lm):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    model = RecordingModel()
+    install_fake_loaders(monkeypatch, tmp_path, tiny_lm, model)
+    lm = load_model("pythia", "float32")
+    assert model.moves == ["cuda"] and lm.model is model and lm.device == "cuda"
+    explicit = RecordingModel()
+    install_fake_loaders(monkeypatch, tmp_path, tiny_lm, explicit)
+    assert load_model("pythia", "float32", device="cuda").device == "cuda" and explicit.moves == ["cuda"]
+
+
+def test_explicit_cuda_without_gpu_is_model_unavailable(monkeypatch, tmp_path, tiny_lm):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    calls = install_fake_loaders(monkeypatch, tmp_path, tiny_lm, tiny_lm.model)
+    with pytest.raises(ModelUnavailable) as err:
+        load_model("pythia", "float32", device="cuda")
+    assert str(err.value) == "a GPU was requested but torch sees none (torch.cuda.is_available() is False)"
+    assert calls == []
+
+
+def test_unknown_device_is_a_value_error(monkeypatch, tmp_path, tiny_lm):
+    calls = install_fake_loaders(monkeypatch, tmp_path, tiny_lm, tiny_lm.model)
+    with pytest.raises(ValueError) as err:
+        load_model("pythia", "float32", device="tpu")
+    assert str(err.value) == "unknown device 'tpu'; choose one of ['auto', 'cpu', 'cuda']"
+    assert calls == []
+
+
+def test_gpu_report_on_cpu_has_no_gpu_values(tiny_lm):
+    assert gpu_report(tiny_lm) == {"device": "cpu", "gpu": None, "gpu_peak_mb": None}
+
+
+def test_gpu_report_on_cuda_reads_name_and_peak(monkeypatch, tiny_lm):
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda index: f"Fake GPU {index}")
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda: 3 * 2**20)
+    on_gpu = dataclasses.replace(tiny_lm, device="cuda")
+    assert gpu_report(on_gpu) == {"device": "cuda", "gpu": "Fake GPU 0", "gpu_peak_mb": 3.0}

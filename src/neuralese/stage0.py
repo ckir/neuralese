@@ -25,6 +25,7 @@ from neuralese.thoughts.model import (
     LoadedModel,
     ModelUnavailable,
     capture,
+    gpu_report,
     load_model,
     n_layers,
     run_replaced,
@@ -36,6 +37,7 @@ from neuralese.thoughts.questions import Question, load_questions, make_pairs, s
 __all__ = ["ModelUnavailable", "PhaseLog", "count", "measure", "run_check", "run_count", "run_measure", "run_pair"]
 
 RUN_BATCH_SIZE = 16
+_NO_GPU_REPORT = {"device": None, "gpu": None, "gpu_peak_mb": None}  # no model was loaded, so none ran anywhere
 CAPTURE_PROMPTS = 8  # prompts timed by the capture and replace phases
 CHECK_LOG = Path("artifacts") / "stage0-check.phases.jsonl"
 # Weights in a format `from_pretrained` does not use when safetensors exist.
@@ -110,11 +112,12 @@ def _download_model(key: str) -> None:
     )
 
 
-def measure(key: str, number_format: str, prompts: list[str], log: PhaseLog) -> dict:
+def measure(key: str, number_format: str, prompts: list[str], log: PhaseLog, *, device: str = "auto") -> dict:
     """Time the phases load, run, capture and replace for one model and format; a failure is recorded, not raised.
 
     `run` is `top_next_tokens` over all `prompts`; `capture` and `replace` use the first 8 of them,
     replacing the middle layer's vector at the last position with the prompt's own.
+    The result also says where the model ran (`gpu_report`); all three values are null when the model did not load.
     """
     if not prompts:
         raise ValueError("measure needs at least one prompt")
@@ -130,11 +133,13 @@ def measure(key: str, number_format: str, prompts: list[str], log: PhaseLog) -> 
         "peak_rss_mb": {},
         "top_tokens": None,
         "ok": False,
+        **_NO_GPU_REPORT,
     }
     few = prompts[:CAPTURE_PROMPTS]
+    lm = None
     try:
         with log.phase("load"):
-            lm = load_model(key, number_format)
+            lm = load_model(key, number_format, device=device)
         result["model"], result["revision"] = lm.model_id, lm.revision
         result["load_seconds"] = log.seconds("load")
         with log.phase("run"):
@@ -154,6 +159,8 @@ def measure(key: str, number_format: str, prompts: list[str], log: PhaseLog) -> 
         result["error"] = _error_text(error)
         result["failed_phase"] = log.failed_phase
     result["peak_rss_mb"] = log.peaks()
+    if lm is not None:
+        result |= gpu_report(lm)
     return result
 
 
@@ -226,6 +233,7 @@ def count(
         "code_version": code_version(),
         "library_versions": library_versions(),
     }
+    result |= gpu_report(lm)
     return result
 
 
@@ -249,7 +257,7 @@ def run_check(args: argparse.Namespace) -> int:
     log = PhaseLog(CHECK_LOG)
     try:
         with log.phase("load"):
-            lm = load_model(args.model, args.format)
+            lm = load_model(args.model, args.format, device=args.device)
         with log.phase("check"):
             lines = self_check(lm)
     except AssertionError as error:
@@ -260,6 +268,7 @@ def run_check(args: argparse.Namespace) -> int:
         return 1
     for line in lines:
         print(line)
+    print(f"device: {lm.device}")
     return 0
 
 
@@ -286,11 +295,12 @@ def run_measure(args: argparse.Namespace) -> int:
             "peak_rss_mb": log.peaks(),
             "top_tokens": None,
             "ok": False,
+            **_NO_GPU_REPORT,
             "error": _error_text(error),
             "failed_phase": log.failed_phase,
         }
     else:
-        result = measure(args.model, args.format, prompts, log)
+        result = measure(args.model, args.format, prompts, log, device=args.device)
     _emit(result, out)
     return 0 if result["ok"] else 1
 
@@ -331,7 +341,7 @@ def run_count(args: argparse.Namespace) -> int:
             questions = load_questions(path, allow_test=True) if args.final_test else load_questions(path)
             chosen = sample(questions, len(questions) if args.sample is None else args.sample)
         with log.phase("load"):
-            lm = load_model(args.model, args.format)
+            lm = load_model(args.model, args.format, device=args.device)
         result = count(
             lm,
             chosen,
@@ -419,7 +429,7 @@ def run_pair(args: argparse.Namespace) -> int:
             if lost:
                 raise ValueError(f"kept uids that are not train or development questions: {lost}")
         with log.phase("load"):
-            lm = load_model(args.model, args.format)
+            lm = load_model(args.model, args.format, device=args.device)
         with log.phase("pair"):
             pairs, pair_funnel = filter_pairs(lm, make_pairs([by_uid[uid] for uid in uids], seed=agreed["seed"]))
     except Exception as error:
@@ -441,6 +451,7 @@ def run_pair(args: argparse.Namespace) -> int:
         "inputs": list(args.inputs),
         "code_version": code_version(),
         "library_versions": library_versions(),
+        **gpu_report(lm),
     }
     _emit(result, out)
     return 0

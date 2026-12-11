@@ -234,11 +234,14 @@ MEASURE_KEYS = {
     "peak_rss_mb",
     "top_tokens",
     "ok",
+    "device",
+    "gpu",
+    "gpu_peak_mb",
 }
 
 
 def test_measure_result_has_the_contract_keys(tiny_lm, monkeypatch, tmp_path):
-    monkeypatch.setattr(stage0, "load_model", lambda key, fmt: tiny_lm)
+    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="auto": tiny_lm)
     log = PhaseLog(tmp_path / "p.jsonl")
     result = measure("pythia", "float32", PROMPTS, log)
     assert set(result) == MEASURE_KEYS and result["ok"] is True
@@ -253,7 +256,7 @@ def test_measure_result_has_the_contract_keys(tiny_lm, monkeypatch, tmp_path):
 
 
 def test_measure_times_each_phase_per_prompt_over_the_prompts_it_used(tiny_lm, monkeypatch, tmp_path):
-    monkeypatch.setattr(stage0, "load_model", lambda key, fmt: tiny_lm)
+    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="auto": tiny_lm)
     prompts = [PROMPTS[i % 2] for i in range(20)]
     seen = {"run": [], "capture": [], "replace": []}
     monkeypatch.setattr(stage0, "top_next_tokens", lambda lm, ps, **kw: seen["run"].append((list(ps), kw)) or [0] * len(ps))
@@ -274,7 +277,7 @@ def test_measure_times_each_phase_per_prompt_over_the_prompts_it_used(tiny_lm, m
     [("load_model", "load"), ("top_next_tokens", "run"), ("capture", "capture"), ("run_replaced", "replace")],
 )
 def test_measure_records_failure_phase(monkeypatch, tmp_path, tiny_lm, patched, phase):
-    monkeypatch.setattr(stage0, "load_model", lambda key, fmt: tiny_lm)
+    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="auto": tiny_lm)
 
     def boom(*args, **kwargs):
         raise RuntimeError(f"{patched} broke")
@@ -289,7 +292,7 @@ def test_measure_records_failure_phase(monkeypatch, tmp_path, tiny_lm, patched, 
 
 
 def test_measure_failure_before_load_still_names_the_pinned_model(monkeypatch, tmp_path):
-    def unavailable(key, fmt):
+    def unavailable(key, fmt, device="auto"):
         raise stage0.ModelUnavailable("no network")
 
     monkeypatch.setattr(stage0, "load_model", unavailable)
@@ -307,7 +310,7 @@ def offline(monkeypatch, tiny_lm, sample_csv, tmp_path):
     seen = types.SimpleNamespace(fetch=[], download=[], load=[], load_questions=[], prompts=[], captured=[])
     monkeypatch.setattr(stage0, "fetch_pinned", lambda *args, **kw: seen.fetch.append(args) or sample_csv)
     monkeypatch.setattr(stage0, "_download_model", lambda key: seen.download.append(key))
-    monkeypatch.setattr(stage0, "load_model", lambda key, fmt: seen.load.append((key, fmt)) or tiny_lm)
+    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="auto": seen.load.append((key, fmt)) or tiny_lm)
 
     real_load = stage0.load_questions
     monkeypatch.setattr(stage0, "load_questions", lambda path, **kw: seen.load_questions.append(kw) or real_load(path, **kw))
@@ -374,7 +377,7 @@ def test_measure_command_records_a_failed_download(offline, monkeypatch, tmp_pat
 
 
 def test_measure_command_records_a_failed_load_and_exits_1(offline, monkeypatch, tmp_path, capsys):
-    def unavailable(key, fmt):
+    def unavailable(key, fmt, device="auto"):
         raise stage0.ModelUnavailable("no licence")
 
     monkeypatch.setattr(stage0, "load_model", unavailable)
@@ -473,7 +476,7 @@ def test_count_without_final_test_may_overwrite_out(offline, tmp_path, capsys):
 
 
 def test_count_failure_names_the_phase_and_exits_1(offline, monkeypatch, tmp_path, capsys):
-    def unavailable(key, fmt):
+    def unavailable(key, fmt, device="auto"):
         raise stage0.ModelUnavailable("no licence")
 
     monkeypatch.setattr(stage0, "load_model", unavailable)
@@ -502,7 +505,7 @@ OLD_COUNT_KEYS = {
     "seconds",
     "questions_sha256",
 }
-NEW_COUNT_KEYS = {"examples", "shard", "kept_uids", "code_version", "library_versions"}
+NEW_COUNT_KEYS = {"examples", "shard", "kept_uids", "code_version", "library_versions", "device", "gpu", "gpu_peak_mb"}
 QUESTION_STEPS = ["fact_in_prompt", "position", "two_step_wrong", "step1_wrong", "step2_wrong"]
 PAIR_STEPS = ["common_first_word", "same_fact_token", "same_answer_token"]
 
@@ -764,7 +767,7 @@ def test_pair_merges_shards_and_reports_survivors(novel, monkeypatch, tiny_lm, t
     assert set(result) == {
         "model", "revision", "number_format", "seed", "examples", "questions_sha256", "sample_size", "kept", "question_funnel",
         "pair_funnel", "pair_funnel_text", "survivors", "survival_rate", "survivors_by_split", "pair_uids", "inputs",
-        "code_version", "library_versions",
+        "code_version", "library_versions", "device", "gpu", "gpu_peak_mb",
     }  # fmt: skip
 
 
@@ -863,10 +866,10 @@ def test_pair_never_loads_test_questions(offline, tmp_path, capsys):
 
 def test_cli_stage0_check_exit_code(monkeypatch, tmp_path, tiny_lm, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(stage0, "load_model", lambda key, fmt: tiny_lm)
+    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="auto": tiny_lm)
     monkeypatch.setattr(stage0, "self_check", lambda lm: ["ok: first", "ok: second"])
     assert cli.main(["stage0", "check"]) == 0
-    assert capsys.readouterr().out.splitlines() == ["ok: first", "ok: second"]
+    assert capsys.readouterr().out.splitlines() == ["ok: first", "ok: second", "device: cpu"]
 
     def failing(lm):
         raise AssertionError("read out the last vector: it does not match the model's own prediction")
@@ -879,7 +882,7 @@ def test_cli_stage0_check_exit_code(monkeypatch, tmp_path, tiny_lm, capsys):
 def test_check_passes_model_and_format_and_defaults_to_pythia_float32(monkeypatch, tmp_path, tiny_lm):
     monkeypatch.chdir(tmp_path)
     asked = []
-    monkeypatch.setattr(stage0, "load_model", lambda key, fmt: asked.append((key, fmt)) or tiny_lm)
+    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="auto": asked.append((key, fmt)) or tiny_lm)
     monkeypatch.setattr(stage0, "self_check", lambda lm: ["ok: x"])
     assert cli.main(["stage0", "check"]) == 0
     assert cli.main(["stage0", "check", "--model", "qwen", "--format", "bfloat16"]) == 0
@@ -889,7 +892,7 @@ def test_check_passes_model_and_format_and_defaults_to_pythia_float32(monkeypatc
 def test_check_reports_an_unavailable_model(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
 
-    def unavailable(key, fmt):
+    def unavailable(key, fmt, device="auto"):
         raise stage0.ModelUnavailable("pythia could not be loaded")
 
     monkeypatch.setattr(stage0, "load_model", unavailable)
@@ -907,3 +910,87 @@ def test_download_model_fetches_the_pinned_revision_into_the_model_cache(monkeyp
     stage0._download_model("qwen")
     model_id, revision = pins.MODELS["qwen"]
     assert calls == [(model_id, {"revision": revision, "cache_dir": tmp_path / "models", "ignore_patterns": ANY})]
+
+
+# --- the device -------------------------------------------------------------------------------
+
+CPU_REPORT = {"device": "cpu", "gpu": None, "gpu_peak_mb": None}
+
+
+def test_device_option_defaults_to_auto_and_is_passed_to_load_model(novel, monkeypatch, tiny_lm, tmp_path, capsys):
+    asked = []
+    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="unset": asked.append(device) or tiny_lm)
+    files = [kept_file(tmp_path / "a.json", kept_uids=[0], shard="0/2"), kept_file(tmp_path / "b.json", kept_uids=[1], shard="1/2")]
+    count_argv = ("count", "--model", "pythia", "--format", "float32", "--sample", "4")
+    assert run(capsys, *count_argv, "--out", str(tmp_path / "c1.json"))[0] == 0
+    assert run(capsys, *count_argv, "--device", "cpu", "--out", str(tmp_path / "c2.json"))[0] == 0
+    assert run(capsys, *pair_argv(tmp_path / "p1.json", *files))[0] == 0
+    assert run(capsys, *pair_argv(tmp_path / "p2.json", *files), "--device", "cuda")[0] == 0
+    assert asked == ["auto", "cpu", "auto", "cuda"]
+
+
+def test_device_option_is_passed_by_check_and_measure(offline, monkeypatch, tiny_lm, tmp_path, capsys):
+    asked = []
+    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="unset": asked.append(device) or tiny_lm)
+    monkeypatch.setattr(stage0, "self_check", lambda lm: ["ok: x"])
+    measure_argv = ("measure", "--model", "pythia", "--format", "float32", "--prompts", "2")
+    assert run(capsys, "check")[0] == 0
+    assert run(capsys, "check", "--device", "cpu")[0] == 0
+    assert run(capsys, *measure_argv, "--out", str(tmp_path / "m1.json"))[0] == 0
+    assert run(capsys, *measure_argv, "--device", "cuda", "--out", str(tmp_path / "m2.json"))[0] == 0
+    assert asked == ["auto", "cpu", "auto", "cuda"]
+    assert measure("pythia", "float32", PROMPTS, PhaseLog(tmp_path / "p.jsonl"), device="cpu")["ok"] is True
+    assert asked[-1] == "cpu"
+
+
+def test_device_option_rejects_other_values(capsys):
+    for action, extra in (
+        ("check", []),
+        ("measure", ["--model", "pythia", "--format", "float32", "--out", "x.json"]),
+        ("count", ["--model", "pythia", "--format", "float32", "--out", "x.json", "--sample", "3"]),
+        ("pair", ["--model", "pythia", "--format", "float32", "--out", "x.json", "a.json"]),
+    ):
+        with pytest.raises(SystemExit) as stopped:
+            cli.main(["stage0", action, *extra, "--device", "tpu"])
+        assert stopped.value.code == 2, action
+    err = capsys.readouterr().err
+    assert err.count("usage") == 4 and err.count("invalid choice: 'tpu'") == 4
+
+
+def test_check_prints_the_device_last(offline, monkeypatch, capsys):
+    monkeypatch.setattr(stage0, "self_check", lambda lm: ["ok: x"])
+    assert run(capsys, "check") == (0, "ok: x\ndevice: cpu\n", "")
+
+
+def test_results_carry_the_gpu_report(novel, tmp_path, capsys):
+    measured, counted, paired = tmp_path / "m.json", tmp_path / "c.json", tmp_path / "p.json"
+    assert run(capsys, "measure", "--model", "pythia", "--format", "float32", "--prompts", "2", "--out", str(measured))[0] == 0
+    assert run(capsys, "count", "--model", "pythia", "--format", "float32", "--sample", "4", "--out", str(counted))[0] == 0
+    files = [kept_file(tmp_path / "a.json", kept_uids=[0], shard="0/2"), kept_file(tmp_path / "b.json", kept_uids=[1], shard="1/2")]
+    assert run(capsys, *pair_argv(paired, *files))[0] == 0
+    for path in (measured, counted, paired):
+        result = read(path)
+        assert {key: result[key] for key in CPU_REPORT} == CPU_REPORT, path
+
+
+def test_measure_result_carries_the_gpu_report_even_when_a_phase_fails(tiny_lm, monkeypatch, tmp_path):
+    on_gpu = dataclasses.replace(tiny_lm, device="cuda")
+    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="auto": on_gpu)
+    monkeypatch.setattr(stage0, "gpu_report", lambda lm: {"device": lm.device, "gpu": "Fake GPU", "gpu_peak_mb": 1.5})
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("run broke")
+
+    monkeypatch.setattr(stage0, "top_next_tokens", boom)
+    result = measure("pythia", "float32", PROMPTS, PhaseLog(tmp_path / "p.jsonl"))
+    assert result["ok"] is False and result["failed_phase"] == "run"
+    assert (result["device"], result["gpu"], result["gpu_peak_mb"]) == ("cuda", "Fake GPU", 1.5)
+
+
+def test_measure_result_without_a_loaded_model_has_empty_gpu_values(monkeypatch, tmp_path):
+    def unavailable(key, fmt, device="auto"):
+        raise stage0.ModelUnavailable("no network")
+
+    monkeypatch.setattr(stage0, "load_model", unavailable)
+    result = measure("qwen", "float32", PROMPTS, PhaseLog(tmp_path / "p.jsonl"))
+    assert (result["device"], result["gpu"], result["gpu_peak_mb"]) == (None, None, None)
