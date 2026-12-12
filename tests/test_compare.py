@@ -125,3 +125,43 @@ def test_paired_figures_reject_nan():
         item_figure([1.0, float("nan")], [0.0, 0.0])
     with pytest.raises(ValueError, match="a and b must be finite"):
         compare("x", "baseline", [1.0, 1.0], [0.0, float("nan")], per_seed_scores=[0.1, 0.1, 0.1])
+
+
+def test_noise_is_the_larger_figure_not_their_sum():
+    a = [1] * 60 + [0] * 40
+    b = [1] * 40 + [0] * 60
+    per_seed_scores = [0.5, 0.65, 0.55]
+    seeds, items = seed_figure(per_seed_scores), item_figure(a, b)
+    margin = 0.2  # mean(a) - mean(b)
+    assert max(seeds, items) < margin < seeds + items
+    c = compare("direct", "baseline", a, b, per_seed_scores=per_seed_scores, rule="beats")
+    assert c.margin == pytest.approx(margin)
+    assert c.seed_figure == seeds and c.item_figure == items
+    assert c.passed is True
+
+
+def test_item_figure_depends_on_its_seed_and_compare_passes_seed_and_resamples_on():
+    a = [1] * 60 + [0] * 40
+    b = [1] * 40 + [0] * 60
+    assert item_figure(a, b, seed=0) != item_figure(a, b, seed=1)
+    c = compare("direct", "baseline", a, b, deterministic=True, seed=1, resamples=500)
+    assert c.item_figure == item_figure(a, b, seed=1, resamples=500)
+    assert c.item_figure != item_figure(a, b)
+
+
+def test_not_worse_passes_on_an_exact_tie():
+    a = [1.0, 0.0, 1.0, 1.0, 0.0, 0.5] * 5
+    c = compare("random", "control", a, list(a), deterministic=True, rule="not_worse")
+    assert c.margin == 0
+    assert c.passed is True
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf")])
+@pytest.mark.parametrize("where", ["a", "b"])
+def test_infinite_scores_are_refused(bad, where):
+    a, b = [1.0, 0.5, 0.0], [0.0, 0.5, 1.0]
+    (a if where == "a" else b)[1] = bad
+    with pytest.raises(ValueError, match="finite"):
+        item_figure(a, b)
+    with pytest.raises(ValueError, match="finite"):
+        compare("direct", "baseline", a, b, per_seed_scores=[0.1, 0.1, 0.1])

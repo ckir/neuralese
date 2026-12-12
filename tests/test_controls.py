@@ -81,3 +81,16 @@ def test_unrelated_with_a_cuda_generator():
     assert out.device == rows.device
     assert sorted(out[:, 0].tolist()) == list(range(10))
     assert not (out[:, 0] == rows[:, 0]).any()
+
+
+def test_random_directions_point_every_way_and_differ_between_rows():
+    x = torch.rand(64, 256, generator=_gen(1)) + 0.5  # float32, every entry positive
+    assert x.dtype == torch.float32 and (x > 0).all()
+    out = random_direction_like(x, generator=_gen(2))
+    unit = out / out.norm(dim=1, keepdim=True)
+    # directions are not confined to the positive side
+    assert unit.mean().abs() < 0.05
+    # two different rows do not point the same way
+    cosines = unit @ unit.T
+    cosines.fill_diagonal_(0.0)
+    assert cosines.abs().max() < 0.5

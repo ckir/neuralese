@@ -1,3 +1,4 @@
+import copy
 import dataclasses
 
 import pytest
@@ -310,3 +311,64 @@ def test_self_check_captures_each_prompt_once(tiny_lm, monkeypatch):
     monkeypatch.setattr(model_module, "capture", lambda lm, prompt: calls.append(prompt) or real(lm, prompt))
     self_check(tiny_lm)
     assert len(calls) == 3 and len(set(calls)) == 3
+
+
+def test_replacing_at_layer_zero_changes_the_logits(tiny_lm):
+    c = capture(tiny_lm, P)
+    position = 2
+    replacement = c.vectors[0, position] * -3
+    assert not torch.allclose(replacement, c.vectors[0, position])
+    out = run_replaced(tiny_lm, P, 0, position, replacement)
+    assert out.shape == c.logits_last.shape
+    assert not torch.allclose(out, c.logits_last, atol=1e-3)
+
+
+def test_run_replaced_accepts_position_zero_and_refuses_the_length(tiny_lm):
+    c = capture(tiny_lm, P)
+    out = run_replaced(tiny_lm, P, 1, 0, c.vectors[1, 0])
+    assert out.shape == c.logits_last.shape and torch.allclose(out, c.logits_last, atol=1e-5)
+    with pytest.raises(ValueError, match="outside"):
+        run_replaced(tiny_lm, P, 1, len(c.input_ids), torch.zeros(32))
+
+
+def _hook_counts(lm):
+    blocks = model_module._blocks(lm.model)
+    return [(len(block._forward_hooks), len(block._forward_pre_hooks)) for block in blocks]
+
+
+def test_hooks_are_removed_when_the_forward_pass_fails(tiny_lm):
+    before = capture(tiny_lm, P)
+    blocks = model_module._blocks(tiny_lm.model)
+    assert _hook_counts(tiny_lm) == [(0, 0)] * len(blocks)
+
+    def boom(module, args, output):
+        raise RuntimeError("boom in the forward pass")
+
+    # layer 0 also puts a pre-hook on the first block, so both kinds of hook are in play
+    for run in (lambda: capture(tiny_lm, P), lambda: run_replaced(tiny_lm, P, 0, 1, torch.zeros(32))):
+        handle = blocks[1].register_forward_hook(boom)
+        try:
+            with pytest.raises(RuntimeError, match="boom in the forward pass"):
+                run()
+        finally:
+            handle.remove()
+        assert _hook_counts(tiny_lm) == [(0, 0)] * len(blocks)
+    after = capture(tiny_lm, P)
+    assert torch.equal(after.vectors, before.vectors) and torch.equal(after.logits_last, before.logits_last)
+
+
+def _bfloat16(lm):
+    return dataclasses.replace(lm, model=copy.deepcopy(lm.model).to(torch.bfloat16), number_format="bfloat16")
+
+
+def test_a_bfloat16_model_reads_out_a_float32_vector(tiny_lm):
+    lm = _bfloat16(tiny_lm)
+    assert next(lm.model.parameters()).dtype == torch.bfloat16
+    vector = torch.randn(32, dtype=torch.float32, generator=torch.Generator().manual_seed(0))
+    out = read_out(lm, vector)
+    assert out.dtype == torch.bfloat16 and out.shape == (lm.model.config.vocab_size,)
+
+
+def test_self_check_passes_on_a_bfloat16_model(tiny_lm):
+    lines = self_check(_bfloat16(tiny_lm))
+    assert len(lines) == 4 and all(line.startswith("ok:") for line in lines)

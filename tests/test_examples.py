@@ -317,3 +317,47 @@ def test_category_examples_key_order_does_not_depend_on_pool_order():
     forward = list(category_examples(pool))
     assert forward == list(category_examples(list(reversed(pool)))) and forward == sorted(forward)
     assert forward == ["art", "books", "zoo"]
+
+
+def test_shares_with_reads_every_example_text_and_the_clean_aliases():
+    q = dataclasses.replace(make(1, answer="Zorbland", fact="Quibble Hall"), answer_aliases=("Zorbland", "Zephyr Isle"))
+    base = make(2)  # shares nothing with q: its own uid, fact id, answer, fact and prompts
+    assert _shares_with(q, base) is False  # the control: no shared text, and none of the first-word rules fires
+
+    def only_through_text(e):
+        # every rule that does not read the texts is False for this example, so the text alone decides
+        assert e.uid != q.uid and e.fact_id != q.fact_id and e.answer != q.answer
+        assert first_word(e.answer) != first_word(q.answer) and first_word(e.fact) != first_word(q.fact)
+        assert all(first_word(e.answer) != first_word(alias) for alias in q.answer_aliases)
+        assert first_word(e.fact) not in {first_word(name) for name in ("Quibble Hall", "Hall")}
+        return _shares_with(q, e)
+
+    in_prompt = dataclasses.replace(base, prompt="P2 about Zorbland here")  # (a) the answer, in the prompt only
+    in_step2 = dataclasses.replace(base, step2_prompt="S2-2 Zorbland")  # (b) the answer, in the second-step prompt only
+    in_fact = dataclasses.replace(base, fact="Old Quibble Hall")  # (c) the fact as a whole word of the example's fact only
+    in_step1 = dataclasses.replace(base, step1_prompt="S1-2 on Zephyr Isle")  # (d) a clean alias, in the first-step prompt only
+    assert "Zephyr Isle" not in (q.answer, q.fact) and "Zephyr Isle" in q.answer_aliases
+    for shared in (in_prompt, in_step2, in_fact, in_step1):
+        assert only_through_text(shared) is True
+    # the same examples with the shared text taken out share nothing
+    assert only_through_text(dataclasses.replace(in_prompt, prompt="P2")) is False
+    assert only_through_text(dataclasses.replace(in_step2, step2_prompt="S2-2")) is False
+    assert only_through_text(dataclasses.replace(in_fact, fact="Old Hall")) is False
+    assert only_through_text(dataclasses.replace(in_step1, step1_prompt="S1-2")) is False
+
+
+@pytest.mark.parametrize("field", ["prompt", "step1_prompt", "fact", "alias"])
+def test_a_uri_in_any_field_keeps_a_question_out_of_the_examples(field):
+    uri = "http://www.wikidata.org/.well-known/genid/abc"
+    clean = make(1)
+    assert "://" not in "".join((clean.prompt, clean.step1_prompt, clean.step2_prompt, clean.answer, clean.fact, *clean.answer_aliases))
+    if field == "alias":
+        tainted = dataclasses.replace(clean, answer_aliases=(clean.answer, uri))
+    else:
+        tainted = dataclasses.replace(clean, **{field: getattr(clean, field) + " " + uri})
+    pool = [make(2), make(3)]
+    # the control: with no URI the lowest uid is taken first, and the category has just enough candidates
+    assert uids_of(category_examples([clean, *pool], shots=2)) == {"books": [1, 2]}
+    # with the URI in one field the question is passed over, and the two others still fill the category
+    assert uids_of(category_examples([tainted, *pool], shots=2)) == {"books": [2, 3]}
+    assert tainted.uid not in {e.uid for e in category_examples([tainted, *pool], shots=2)["books"]}

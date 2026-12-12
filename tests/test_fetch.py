@@ -4,6 +4,7 @@ import http.client
 import inspect
 import io
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -156,3 +157,46 @@ def test_download_part_file_is_unique(tmp_path):
     assert seen
     for name in seen:
         assert name.startswith("model.bin.") and name.endswith(".part") and name != "model.bin.part"
+
+
+def test_two_downloads_use_different_part_files(tmp_path):
+    def parts():
+        return {p.name for p in tmp_path.glob("*.part")}
+
+    first_names, second_names = [], []
+
+    class Second(io.BytesIO):
+        def read(self, size=-1):
+            second_names.append(parts())
+            return super().read(size)
+
+    class First(io.BytesIO):
+        started = False
+
+        def read(self, size=-1):
+            if not First.started:
+                First.started = True
+                first_names.append(parts())
+                # a second download of the same name, while the first one is still in progress
+                assert not (tmp_path / "model.bin").exists()
+                fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=lambda url: Second(PAYLOAD))
+            return super().read(size)
+
+    path = fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=lambda url: First(PAYLOAD))
+    assert path.read_bytes() == PAYLOAD
+    (during_first,) = first_names  # the first download had one part file
+    assert len(during_first) == 1
+    during_second = second_names[0]
+    assert during_first < during_second and len(during_second) == 2  # the second one had a file of its own
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_cache_dir_defaults_to_the_home_cache(tmp_path, monkeypatch):
+    monkeypatch.delenv("NEURALESE_CACHE", raising=False)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    expected = home / ".cache" / "neuralese"
+    assert not expected.exists()
+    assert fetch.cache_dir() == expected
+    assert expected.is_dir()

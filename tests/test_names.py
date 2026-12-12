@@ -55,3 +55,10 @@ def test_names_in_text_whole_words_ignoring_case():
 def test_names_in_text_skips_short_names():
     assert names_in_text(["US", "UK"], "the US and the UK") == []
     assert names_in_text(["US", "USA"], "the US and the USA") == ["USA"]
+
+
+def test_names_in_text_needs_a_boundary_on_each_side_and_escapes_the_name():
+    assert names_in_text(["Iran"], "Iranian food is") == []  # a word character after the name
+    assert names_in_text(["Iran"], "the strait of Tiran is") == []  # a word character before the name
+    assert names_in_text(["St. Louis"], "StX Louis is a city") == []  # the dot is a literal dot
+    assert names_in_text(["Iran"], "a city in Iran.") == ["Iran"]  # punctuation is a boundary

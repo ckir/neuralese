@@ -288,3 +288,25 @@ def test_check_record_reports_inputs_that_are_not_an_object(tmp_path):
     path.write_text(json.dumps(data))
     with pytest.raises(RecordError, match="inputs is not a JSON object"):
         check_record(artifact, record, remedy="x")
+
+
+def test_a_record_file_that_is_not_utf8_stops_with_a_remedy(tmp_path):
+    artifact = _artifact(tmp_path)
+    path = artifact.with_name(artifact.name + ".record.json")
+    path.write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(RecordError, match=_unreadable_message(artifact, ".+", "redo it")) as e:
+        check_record(artifact, _record(), remedy="redo it")
+    assert str(e.value).endswith("). Run: redo it")
+    assert str(e.value).startswith(f"{artifact}: stored record is unreadable (")
+
+
+def test_a_written_record_sorts_keys_and_indents_two_spaces(tmp_path):
+    artifact = _artifact(tmp_path)
+    text = write_record(artifact, _record()).read_text()
+    lines = text.splitlines()
+    assert lines[0] == "{" and lines[-1] == "}" and text.endswith("}\n")
+    top = [m[1] for line in lines if (m := re.match(r'^  "(\w+)":', line))]
+    assert top == ["code_version", "inputs", "number_format", "part_type", "role", "seed", "split"]
+    # the nested object is one level deeper, two more spaces, and its keys are sorted too
+    assert lines[lines.index('  "inputs": {') + 1 :][:2] == ['    "base_model": "m",', '    "corpus_sha256": "aaa"']
+    assert '  "seed": 1,' in lines and '  "part_type": "listener",' in lines

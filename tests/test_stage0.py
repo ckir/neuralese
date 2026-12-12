@@ -1417,3 +1417,40 @@ def test_cut_final_test_records_its_sample(offline, tmp_path, capsys):
     (tmp_path / "cache" / "final-test-pythia.started").unlink()  # one final test per model and machine; start afresh
     assert run(capsys, *base, str(whole))[0] == 0
     assert read(whole)["sample"] is None
+
+
+# --- what the pair command drops, and how it counts -------------------------------------------
+
+
+def test_pair_command_leaves_out_pairs_the_pair_filters_drop(novel, monkeypatch, tmp_path, capsys):
+    pairs = make_pairs(novel.questions, seed=0)
+    assert len(pairs) == 2
+    (first, second), (kept_first, kept_second) = pairs
+    # the second question of the first pair gets a fact that starts with its partner's fact, so same_fact_token drops the pair
+    edited = [dataclasses.replace(q, fact=f"{first.fact} on") if q.uid == second.uid else q for q in novel.questions]
+    assert [[a.uid, b.uid] for a, b in make_pairs(edited, seed=0)] == [[a.uid, b.uid] for a, b in pairs]  # the fact does not change the pairing
+    monkeypatch.setattr(stage0, "load_questions", lambda path, **kw: list(edited))
+    files = [
+        kept_file(tmp_path / "a.json", kept_uids=[0, 1], shard="0/2"),
+        kept_file(tmp_path / "b.json", kept_uids=[2, 3], shard="1/2"),
+    ]
+    out = tmp_path / "pairs.json"
+    assert run(capsys, *pair_argv(out, *files))[0] == 0
+    result = read(out)
+    assert result["pair_uids"] == [[kept_first.uid, kept_second.uid]]
+    assert [first.uid, second.uid] not in result["pair_uids"]
+    assert result["survivors"] == 2 * len(result["pair_uids"]) == 2
+    assert {name: removed for name, removed, _ in result["pair_funnel"]} == {
+        "common_first_word": 0,
+        "same_fact_token": 1,
+        "same_answer_token": 0,
+    }
+
+
+def test_survivors_by_split_counts_each_split_in_sorted_order():
+    q = novel_questions()
+    train_pair = (dataclasses.replace(q[0], split="train"), dataclasses.replace(q[1], split="train"))
+    development_pair = (dataclasses.replace(q[2], split="development"), dataclasses.replace(q[3], split="development"))
+    result = stage0._survivors_by_split([train_pair, development_pair])  # the first pair is from train
+    assert result == {"development": 2, "train": 2}
+    assert list(result) == ["development", "train"]

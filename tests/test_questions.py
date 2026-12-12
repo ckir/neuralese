@@ -217,3 +217,65 @@ def test_blank_aliases_are_dropped():
 def test_aliases_are_stripped():
     assert _aliases("['France', ' France ']", "France", "1") == ("France",)
     assert _aliases("[' Paris ', '  ']", "France", "1") == ("France", "Paris")
+
+
+def _spread(count, *, categories=("c1", "c2"), splits=("train", "development")):
+    """Questions with their own fact and answer, spread over every (category, split) group in turn."""
+    groups = [(c, s) for c in categories for s in splits]
+    return [
+        make_question(uid, fact_id=f"Q{uid}", answer=f"A{uid}", category=groups[uid % len(groups)][0], split=groups[uid % len(groups)][1])
+        for uid in range(count)
+    ]
+
+
+def test_sample_order_depends_on_the_seed_and_is_not_uid_order():
+    questions = _spread(20)
+    in_uid_order = sorted(questions, key=lambda q: q.uid)
+    first = sample(questions, len(questions), seed=0)
+    second = sample(questions, len(questions), seed=1)
+    assert len(first) == len(second) == 20
+    assert first != second
+    assert first != in_uid_order and second != in_uid_order
+
+
+def test_make_pairs_does_not_depend_on_input_order():
+    questions = _spread(24)
+    expected = make_pairs(questions)
+    assert expected
+    assert len({(a.category, a.split) for a, _ in expected}) > 1
+    assert len(expected) > len({(a.category, a.split) for a, _ in expected})  # several pairs per group
+    shuffled = list(questions)
+    random.Random(7).shuffle(shuffled)
+    assert shuffled != questions
+    assert make_pairs(list(reversed(questions))) == expected
+    assert make_pairs(shuffled) == expected
+
+
+def test_fact_names_adds_the_last_word_of_a_long_name():
+    assert fact_names(replace(make_question(0), fact="University of Southern California")) == (
+        "University of Southern California",
+        "California",
+    )
+    assert fact_names(replace(make_question(0), fact="Plato")) == ("Plato",)
+
+
+def test_an_alias_entry_that_is_not_a_string_is_refused(sample_csv, tmp_path):
+    def edit(row):
+        if row["uid"] == "3":
+            row["e3.aliases"] = "['Athina', 42]"
+        return row
+
+    path = rewrite(sample_csv, tmp_path / "number.csv", edit)
+    with pytest.raises(ValueError, match="uid 3.*neither a string nor a sequence"):
+        load_questions(path)
+
+
+def test_a_uid_that_is_not_an_integer_is_refused(sample_csv, tmp_path):
+    def edit(row):
+        if row["uid"] == "2":
+            row["uid"] = "x7"
+        return row
+
+    path = rewrite(sample_csv, tmp_path / "uid.csv", edit)
+    with pytest.raises(ValueError, match="is not an integer"):
+        load_questions(path)

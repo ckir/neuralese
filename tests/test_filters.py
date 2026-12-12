@@ -678,3 +678,15 @@ def test_first_tokens_ignores_blank_names(spaced_tokenizer_lm):
 def test_funnel_render_starts_with_what_went_in():
     f = Funnel(start=10, steps=[("a", 3, ["p1"])])
     assert f.render().splitlines()[0] == "in: 10"
+
+
+def test_canonical_answer_in_prompt_is_removed_even_with_another_clean_alias(tiny_lm, monkeypatch):
+    q = make(1, answer="Dune", aliases=("Dune", "cat"), prompt="Q1 Dune the author of the novel Hamlet1 was born in")
+    # the second alias is clean and absent from the prompt, so only the canonical answer in the prompt can remove the question
+    assert filters.accepted_names(q).answers == ("cat",)
+    assert filters.names_in_text(["cat"], q.prompt) == []
+    calls = install_fake(monkeypatch, tiny_lm, knows(q, two="cat", one="France", second="cat"))
+    kept, funnel = filter_questions(tiny_lm, [q], clean_names=True)
+    assert kept == []
+    assert {n: k for n, k, _ in funnel.steps}["answer_in_prompt"] == 1
+    assert calls == []

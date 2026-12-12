@@ -1,3 +1,4 @@
+import hashlib
 from collections import Counter
 
 from neuralese.scoring.splits import SPLITS, split_of
@@ -25,3 +26,16 @@ def test_seed_changes_assignment():
     groups = [f"g{i}" for i in range(1_000)]
     differing = sum(split_of(g, seed=0) != split_of(g, seed=1) for g in groups)
     assert differing >= 300
+
+
+def test_split_boundaries_at_buckets_59_60_79_80():
+    found = {}
+    for i in range(100_000):
+        name = f"g{i}"
+        bucket = int(hashlib.sha256(f"0:{name}".encode()).hexdigest(), 16) % 100
+        if bucket in (59, 60, 79, 80):
+            found.setdefault(bucket, name)
+        if len(found) == 4:
+            break
+    assert sorted(found) == [59, 60, 79, 80]
+    assert [split_of(found[bucket], seed=0) for bucket in (59, 60, 79, 80)] == ["train", "development", "development", "test"]

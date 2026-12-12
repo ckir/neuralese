@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import asdict, fields, replace
 
 import pytest
@@ -593,3 +594,104 @@ def test_render_and_to_json_reject_a_part_made_non_finite_after_the_record():
             render(changed)
         with pytest.raises(ValueError, match=r"part 'seen' must be finite, got "):
             to_json(changed)
+
+
+def test_a_beats_pass_inside_the_seed_spread_is_refused():
+    beats = replace(_comparison("direct", "baseline", passed=True), seed_figure=0.4, item_figure=0.02)  # margin 0.3
+    assert beats.item_figure < beats.margin < beats.seed_figure and beats.rule == "beats"
+    control = _comparison("random", "control", passed=True)
+    with pytest.raises(ValueError, match="comparison direct: passed does not match its margin"):
+        _record([beats, control])
+    accepted = _record([replace(beats, passed=False), control])
+    assert accepted.verdict is False
+
+
+def test_a_not_worse_tie_is_a_pass():
+    tie = replace(
+        _comparison("stage-0", "earlier-stage", passed=True, rule="not_worse"), other=0.8, margin=0.0, seed_figure=0.0, item_figure=0.0
+    )
+    assert tie.margin == 0 and tie.passed is True
+    assert _record(_passing() + [tie]).verdict is True
+    with pytest.raises(ValueError, match="comparison stage-0: passed does not match its margin"):
+        _record(_passing() + [replace(tie, passed=False)])
+
+
+def test_a_beats_margin_equal_to_the_noise_is_not_a_pass():
+    level = replace(_comparison("direct", "baseline", passed=False), other=0.3, margin=0.5, seed_figure=0.5, item_figure=0.25)
+    assert level.margin == max(level.seed_figure, level.item_figure) and level.rule == "beats"
+    control = _comparison("random", "control", passed=True)
+    assert _record([level, control]).verdict is False
+    with pytest.raises(ValueError, match="comparison direct: passed does not match its margin"):
+        _record([replace(level, passed=True), control])
+
+
+def test_to_json_refuses_nan_in_the_model_metadata():
+    rec = _record(_passing())
+    fine = replace(rec, model={"id": "tiny-model", "revision": "abc123", "extra": 1.5})
+    assert json.loads(to_json(fine))["model"]["extra"] == 1.5
+    with pytest.raises(ValueError):
+        to_json(replace(rec, model={"id": "tiny-model", "revision": "abc123", "extra": float("nan")}))
+
+
+def test_render_shows_the_header_the_deciding_measure_and_every_part():
+    rec = _record(_passing())
+    assert len(rec.parts) >= 2
+    lines = render(rec).splitlines()
+    assert lines[0].startswith("translator (") and rec.what in lines[0] and rec.split in lines[0] and f"{rec.n_items} items" in lines[0]
+    assert "deciding measure: overall" in lines
+    assert "part held-out: 0.7500" in lines
+    assert "part seen: 0.8500" in lines
+    assert f"deciding measure: {rec.deciding}" in lines
+    for name, value in rec.parts.items():
+        assert f"part {name}: {value:.4f}" in lines
+
+
+def test_a_comparison_with_zero_noise_figures_is_accepted():
+    handmade = replace(_comparison("direct", "baseline", passed=True), seed_figure=0.0, item_figure=0.0)
+    rec = _record([handmade, replace(_comparison("random", "control", passed=True), seed_figure=0.0, item_figure=0.0)])
+    assert rec.verdict is True and json.loads(to_json(rec))["comparisons"][0]["seed_figure"] == 0.0
+    # identical items, run deterministically: both figures come out as exactly zero
+    comparisons = [compare("direct", "baseline", GOOD, GOOD, deterministic=True), compare("random", "control", GOOD, GOOD, deterministic=True)]
+    assert all(c.seed_figure == 0.0 and c.item_figure == 0.0 for c in comparisons)
+    tied = _record(comparisons, translator=sum(GOOD) / len(GOOD))
+    assert tied.verdict is False  # a tie does not beat anything
+    assert json.loads(to_json(tied))["comparisons"][0]["item_figure"] == 0.0
+
+
+def test_render_of_a_failed_record_lists_only_the_failed_comparisons():
+    rec = _record(
+        [
+            _comparison("direct", "baseline", passed=True),
+            _comparison("random", "control", passed=False),
+            _comparison("stage-0", "earlier-stage", passed=True, rule="not_worse"),
+            _comparison("stage-1", "earlier-stage", passed=False, rule="not_worse"),
+        ]
+    )
+    assert rec.verdict is False
+    rendered = render(rec)
+    assert "not better than random" in rendered
+    assert "not as good as stage-1" in rendered
+    assert "not better than direct" not in rendered
+    assert "not as good as stage-0" not in rendered
+    assert "not better than stage-0" not in rendered and "PASS" not in rendered
+
+
+def test_to_json_sorts_keys_and_indents_two_spaces():
+    rec = _record(_passing())
+    text = to_json(rec)
+    lines = text.splitlines()
+    assert lines[0] == "{" and lines[-1] == "}" and text.endswith("}\n")
+    top = [m[1] for line in lines if (m := re.match(r'^  "(\w+)":', line))]
+    assert top == [
+        "code_version", "comparisons", "data_sha256", "deciding", "library_versions", "model",
+        "n_items", "number_format", "parts", "seeds", "split", "translator", "verdict", "what",
+    ]  # fmt: skip
+    # one more level, two more spaces: the model, a part, and the fields of a comparison, each with sorted keys
+    assert '    "id": "tiny-model",' in lines and '    "revision": "abc123"' in lines
+    assert lines.index('    "id": "tiny-model",') + 1 == lines.index('    "revision": "abc123"')
+    assert '    "held-out": 0.75,' in lines and '    "seen": 0.85' in lines
+    assert lines[lines.index('  "comparisons": [') + 1] == "    {"
+    first = lines.index("    {")
+    fields_of_first = [m[1] for line in lines[first + 1 : first + 10] if (m := re.match(r'^      "(\w+)":', line))]
+    assert fields_of_first == ["item_figure", "kind", "margin", "name", "other", "passed", "rule", "seed_figure", "translator"]
+    assert all(len(line) - len(line.lstrip(" ")) in (0, 2, 4, 6) for line in lines)
