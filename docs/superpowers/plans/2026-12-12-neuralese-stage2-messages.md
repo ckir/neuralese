@@ -229,7 +229,7 @@ def test_listener_is_permutation_equivariant()      # permuting the 3 colours pe
 def test_listener_ignores_corpus_slot_order()       # trained on synthetic rounds: accuracy on rounds with colours reversed equals accuracy on the original order
 def test_listener_learns_the_synthetic_corpus()     # tiny settings (epochs 30, hidden 16, embed 8): development accuracy >= 0.9
 def test_training_is_deterministic_for_a_seed()     # two runs, same seed -> identical state dicts; different seed -> different
-def test_inference_helpers_build_no_graph()   # beliefs and agent_beliefs on models in train mode return tensors with requires_grad False
+def test_beliefs_build_no_graph()   # beliefs on a listener in train mode returns a tensor with requires_grad False
 def test_beliefs_are_floored_distributions()        # shape [N, K, V, 3], each row sums to 1 within 1e-6, min >= floor / (1 + 3 * floor)
 def test_save_and_load_round_trip(tmp_path)         # same logits after load
 def test_save_is_atomic(tmp_path, monkeypatch)      # torch.save raising half-way leaves the earlier part and record unchanged and no temporary file
@@ -314,6 +314,7 @@ Not for a subagent: it takes a timing and decides whether the stage continues.
 def test_message_has_the_fixed_length()             # norm == message_norm within 1e-5 for random inputs
 def test_listener_pick_follows_the_colour_when_slots_are_reshuffled()   # spec test: trained tiny agents; reshuffling the listener's slots moves its pick with the target colour in >= 95% of synthetic development rounds
 def test_speaker_message_does_not_depend_on_slot_order()   # same colours and target in another order -> same message within 1e-5
+def test_agent_beliefs_build_no_graph()   # agent_beliefs on a listener in train mode returns a tensor with requires_grad False
 def test_noise_only_in_training()                    # agent_beliefs twice on the same input -> identical
 def test_agents_learn_the_synthetic_game()           # tiny settings (keep three agent seeds everywhere: the seed figure refuses fewer): development success >= 0.9
 def test_agent_training_is_deterministic_for_a_seed()
