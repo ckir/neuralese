@@ -1,4 +1,4 @@
-"""`neuralese messages train | score`: the steps, the artifact layout and the error boundary."""
+"""`neuralese messages train | score | translate`: the steps, the artifact layout and the error boundary."""
 
 import argparse
 import dataclasses
@@ -10,16 +10,19 @@ import sys
 import uuid
 from pathlib import Path
 
+import torch
+
 from neuralese import fetch, pins, records
 from neuralese.fetch import FetchError
 from neuralese.messages import gates
 from neuralese.messages.agents import agent_success, load_agents, save_agents, train_agents
-from neuralese.messages.contexts import ContextError
+from neuralese.messages.colour import ciede2000, condition_of, to_lab
+from neuralese.messages.contexts import Context, ContextError, generate_context, key_generator, shuffled
 from neuralese.messages.corpus import CorpusLayoutError, build_inventory, load_corpus, split_rounds
 from neuralese.messages.listener import load_listener, save_listener, train_listener
 from neuralese.messages.score import refuse_existing_final, render_verdict, score_split, write_development, write_final_set
 from neuralese.messages.settings import Settings
-from neuralese.messages.translate import calibrate, load_translator, save_translator
+from neuralese.messages.translate import calibrate, load_translator, save_translator, translate_vector
 from neuralese.provenance import code_version, sha256_file
 from neuralese.records import RecordError
 from neuralese.scoring.record import FinalExistsError, to_json
@@ -353,3 +356,209 @@ def _score(root: Path, *, final: bool, as_json: bool) -> int:
 @_boundary
 def run_score(args: argparse.Namespace) -> int:
     return _score(Path(args.artifacts) / "messages", final=args.final, as_json=args.json)
+
+
+# --- translate -----------------------------------------------------------------------------------------
+
+NOT_SCORED = "not yet scored"
+EARLIER_TRANSLATOR = "the stored score is for an earlier translator"
+VECTOR_NEEDS_ROUND = "a vector needs its round: without one, real messages could not be told from random vectors on development"
+NOTHING_READABLE = "nothing readable"
+HUE_MAX, SATURATION_MAX, LIGHTNESS = 359, 100, 50
+
+
+class InputError(Exception):
+    """What the user gave to `translate` is not usable: printed as one line, exit code 2."""
+
+
+def _json_of(text: str, name: str):
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError) as error:  # JSONDecodeError is a ValueError
+        raise InputError(f"{name} is not valid JSON: {error}") from None
+
+
+def _is_integer(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _parse_round(text: str, *, settings: Settings) -> tuple[dict, tuple, int, str]:
+    """(the round as parsed, its three colours, its target, its condition) or an InputError naming the reason.
+
+    The checks go in this order: JSON and shape, types, ranges, the distance of every pair, the condition.
+    """
+    given = _json_of(text, "--round")
+    if not isinstance(given, dict):
+        raise InputError("--round must be a JSON object with the keys colours and target")
+    if set(given) != {"colours", "target"}:
+        raise InputError(f"--round must have exactly the keys colours and target, found {', '.join(sorted(given)) or 'none'}")
+    colours, target = given["colours"], given["target"]
+    if not (isinstance(colours, list) and len(colours) == 3 and all(isinstance(c, list) and len(c) == 3 for c in colours)):
+        raise InputError("colours must be a list of three colours, each a list of three numbers [hue, saturation, lightness]")
+    if not all(_is_integer(value) for colour in colours for value in colour):
+        raise InputError("every hue, saturation and lightness must be a JSON integer")
+    if not _is_integer(target):
+        raise InputError("target must be a JSON integer")
+    for index, (hue, saturation, lightness) in enumerate(colours):
+        if not 0 <= hue <= HUE_MAX:
+            raise InputError(f"the hue of colour {index} is {hue}; a hue is 0 to {HUE_MAX}")
+        if not 0 <= saturation <= SATURATION_MAX:
+            raise InputError(f"the saturation of colour {index} is {saturation}; a saturation is 0 to {SATURATION_MAX}")
+        if lightness != LIGHTNESS:
+            raise InputError(f"the lightness of colour {index} is {lightness}; the lightness must be {LIGHTNESS}")
+    if not 0 <= target <= 2:
+        raise InputError(f"target is {target}; it must be 0, 1 or 2")
+    triple = tuple(tuple(colour) for colour in colours)
+    labs = to_lab(torch.tensor(triple))
+    distance = {(i, j): float(ciede2000(labs[i], labs[j])) for i, j in ((0, 1), (0, 2), (1, 2))}
+    for (i, j), apart in distance.items():
+        if apart < settings.same_colour_below:
+            raise InputError(
+                f"colours {i} and {j} ({list(triple[i])} and {list(triple[j])}) are {apart:.2f} apart in CIEDE2000;"
+                f" at least {settings.same_colour_below:g} is needed to tell two colours apart"
+            )
+    condition = condition_of(triple, target, settings=settings)
+    if condition is None:
+        first, second = (index for index in range(3) if index != target)
+        raise InputError(
+            f"the target (colour {target}) is {distance[tuple(sorted((target, first)))]:.2f} from colour {first}"
+            f" and {distance[tuple(sorted((target, second)))]:.2f} from colour {second}, and colours {first} and {second}"
+            f" are {distance[(first, second)]:.2f} apart: none of far, split or close (close is below {settings.close_below:g})"
+        )
+    return given, triple, target, condition
+
+
+def _parse_vector(text: str, *, settings: Settings) -> torch.Tensor:
+    given = _json_of(text, "--vector")
+    width = settings.message_width
+    if not isinstance(given, list):
+        raise InputError(f"--vector must be a JSON list of {width} numbers")
+    if len(given) != width:
+        raise InputError(f"--vector must have {width} numbers, found {len(given)}")
+    for index, value in enumerate(given):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise InputError(f"--vector entry {index} is not a number")
+    try:
+        vector = torch.tensor([float(value) for value in given], dtype=torch.float32)
+    except OverflowError:
+        raise InputError("--vector must hold finite numbers that fit a 32-bit float") from None
+    if not bool(vector.isfinite().all()):
+        raise InputError("--vector must hold finite numbers that fit a 32-bit float")
+    return vector
+
+
+def _stored_score(root: Path, translator_sha256: str) -> tuple[dict | None, bool]:
+    """(the verdict to show with its `split` label, whether a file was present but for another translator).
+
+    `scores/final` first, then `scores/development`; each only when its `translator_sha256` is the current translator.json's.
+    """
+    stale = False
+    for folder, label in (("final", "test"), ("development", "development")):
+        path = root / "scores" / folder / "verdict.json"
+        if not path.is_file():
+            continue
+        try:
+            verdict = json.loads(path.read_text())
+            found, cells, passed = verdict["translator_sha256"], verdict["cells"], verdict["passed"]
+        except (ValueError, KeyError, TypeError, UnicodeDecodeError) as error:
+            raise RecordError(f"{path} is unreadable ({type(error).__name__}: {error}). Run: {TRAIN_COMMAND} --step translator") from error
+        if found == translator_sha256:
+            return {"split": label, "passed": bool(passed), "cells": cells}, stale
+        stale = True
+    return None, stale
+
+
+def _render_score(score: dict | None, stale: bool) -> list[str]:
+    if score is None:
+        return [f"score: {NOT_SCORED} ({EARLIER_TRANSLATOR})" if stale else f"score: {NOT_SCORED}"]
+    lines = [f"score ({score['split']}): {'PASS' if score['passed'] else 'FAIL'}"]
+    for what, cell in score["cells"].items():
+        place, measure, condition = what.split("/")[1:]
+        lines.append(
+            f"  {place} {measure} on {condition}: translator {cell['translator']:.3f},"
+            f" best baseline {cell['best_baseline']} {cell['best_baseline_value']:.3f},"
+            f" best control {cell['best_control']} {cell['best_control_value']:.3f}"
+        )
+    return lines
+
+
+def _translate(root: Path, args: argparse.Namespace) -> int:
+    settings = current_settings()
+    if args.round is None:
+        raise InputError(VECTOR_NEEDS_ROUND if args.vector is not None else "translate needs --round")
+    given, colours, target, condition = _parse_round(args.round, settings=settings)
+    vector = _parse_vector(args.vector, settings=settings) if args.vector is not None else None
+    if args.seed not in settings.agent_seeds:
+        raise InputError(f"seed {args.seed} is not one of {', '.join(map(str, settings.agent_seeds))}")
+
+    remedy = f"{TRAIN_COMMAND} --step"
+    expected = translator_record(root)
+    translator = load_translator(root / "translator.json", expected, remedy=f"{remedy} translator")
+    translator_sha256 = sha256_file(root / "translator.json")
+    listener, vocabulary = load_listener(
+        root / "listener-translator.pt",
+        listener_record("translator's listener", settings.translator_listener_seed, "A"),
+        settings=settings,
+        remedy=f"{remedy} listeners",
+    )
+    speaker, agent_listener = load_agents(
+        root / f"agents-seed{args.seed}.pt", agent_record(args.seed), settings=settings, remedy=f"{remedy} agents"
+    )
+    score, stale = _stored_score(root, translator_sha256)
+
+    # Slot order leaks the answer: the colours are put in a keyed order, as the corpus rounds are by `_round_of`.
+    key = json.dumps(given, sort_keys=True, separators=(",", ":"))
+    if vector is None:
+        heard = shuffled(Context(colours, target), "speaker:" + key)
+        with torch.inference_mode():
+            vector = speaker(torch.tensor([heard.colours]), torch.tensor([heard.target]))[0]
+    generator = key_generator("translate:" + key)
+    try:
+        generated = [
+            generate_context(colours[target], condition, generator, settings=settings)
+            for _ in range(settings.translate_contexts - 1)
+        ]
+    except ContextError as error:
+        raise InputError(str(error)) from None
+    contexts = [shuffled(Context(colours, target), "round:" + key), *generated]
+    match = translate_vector(
+        vector,
+        contexts,
+        translator["cutoffs"][condition],
+        agent_listener,
+        listener,
+        vocabulary,
+        translator["inventory"],
+        settings=settings,
+    )
+    if args.json:
+        document = {
+            "english": match.description,
+            "declined": match.declined,
+            "closeness": match.closeness,
+            "condition": condition,
+            "seed": args.seed,
+            "score": score,
+        }
+        print(json.dumps(document, sort_keys=True, indent=2, allow_nan=False))
+    else:
+        print(f"english: {NOTHING_READABLE if match.declined else match.description}")
+        print(f"closeness: {match.closeness:.4f}")
+        print(f"condition: {condition}")
+        print(f"seed: {args.seed}")
+        print("\n".join(_render_score(score, stale)))
+    return 0
+
+
+@_boundary
+def _translate_guarded(args: argparse.Namespace) -> int:
+    return _translate(Path(args.artifacts) / "messages", args)
+
+
+def run_translate(args: argparse.Namespace) -> int:
+    """Exit 2 for input the user can fix without any artifact, 3 for a known error (a missing or stale part)."""
+    try:
+        return _translate_guarded(args)
+    except InputError as error:
+        print(" ".join(str(error).split()), file=sys.stderr)
+        return 2

@@ -896,3 +896,330 @@ def test_final_scores_the_test_split_for_real(scorable, capsys):
     assert record["split"] == "test" and record["n_items"] == len(split_rounds(corpus, "test"))
     assert json.loads((final / "verdict.json").read_text())["split"] == "test"
     assert score_cmd(scorable, "--final") == 3
+
+
+# --- the translate command -----------------------------------------------------------------------------
+
+FAR = {"colours": [[10, 80, 50], [130, 80, 50], [250, 80, 50]], "target": 0}
+SPLIT = {"colours": [[10, 80, 50], [20, 80, 50], [200, 80, 50]], "target": 0}
+CLOSE = {"colours": [[10, 80, 50], [18, 80, 50], [26, 80, 50]], "target": 0}
+NO_CONDITION = {"colours": [[10, 80, 50], [22, 80, 50], [34, 80, 50]], "target": 0}  # 10.43, 24.95 and 14.51 apart
+VECTOR = [0.5, -1.0, 2.0, 0.25]  # TINY.message_width is 4
+
+
+def translate_cmd(artifacts: Path, *flags: str) -> int:
+    return cli.main(["messages", "translate", "--artifacts", str(artifacts), *flags])
+
+
+def with_round(round_json, *flags: str) -> tuple[str, ...]:
+    return ("--round", json.dumps(round_json), *flags)
+
+
+def canonical(round_json) -> str:
+    return json.dumps(round_json, sort_keys=True, separators=(",", ":"))
+
+
+def write_verdict(artifacts: Path, which: str, *, sha: str | None = None, passed: bool = True, value: float = 0.9137):
+    """scores/<which>/verdict.json made from the stub records, for the translator.json now in `artifacts` unless `sha` says otherwise."""
+    from tests.test_messages_score import stub_records, verdict_of
+
+    root = artifacts / "messages"
+    split = "test" if which == "final" else "development"
+    failing = () if passed else ("messages/transfer/target/close",)
+    verdict = dataclasses.replace(
+        verdict_of(stub_records(failing, split=split, value=value)),
+        split=split,
+        translator_sha256=sha or sha256_file(root / "translator.json"),
+    )
+    folder = root / "scores" / which
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "verdict.json").write_text(json.dumps(dataclasses.asdict(verdict)))
+    return verdict
+
+
+def run_translate(artifacts: Path, capsys, *flags: str) -> tuple[int, str, str]:
+    capsys.readouterr()
+    code = translate_cmd(artifacts, *flags)
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def one_line_error(code: int, out: str, err: str) -> str:
+    assert code == 2
+    assert out == ""
+    assert err.count("\n") == 1 and "Traceback" not in err
+    return err.strip()
+
+
+def test_translate_round_prints_english_closeness_and_not_yet_scored(scorable, capsys):
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert (code, err) == (0, "")
+    lines = out.splitlines()
+    assert [line.split(":")[0] for line in lines[:4]] == ["english", "closeness", "condition", "seed"]
+    translator = json.loads((scorable / "messages" / "translator.json").read_text())
+    english = lines[0].split(": ", 1)[1]
+    assert english == "nothing readable" or english in translator["inventory"]
+    assert float(lines[1].split(": ")[1]) >= 0.0
+    assert lines[2] == "condition: far" and lines[3] == "seed: 0"
+    assert lines[4] == "score: not yet scored"
+    assert len(lines) == 5
+
+
+def test_translate_declined_vector_prints_nothing_readable(scorable, capsys):
+    translator_path = scorable / "messages" / "translator.json"
+    translator = json.loads(translator_path.read_text())
+    translator["cutoffs"] = {c: -1.0 for c in translator["cutoffs"]}  # a divergence is never below -1
+    translator_path.write_text(json.dumps(translator))  # the record holds the hashes of the upstream parts, not of this file
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR), "--json")
+    assert (code, err) == (0, "")
+    shown = json.loads(out)
+    assert shown["english"] is None and shown["declined"] is True
+    code, out, _ = run_translate(scorable, capsys, *with_round(FAR))
+    assert out.splitlines()[0] == "english: nothing readable"
+
+
+def test_translate_vector_needs_a_round(scorable, capsys):
+    code, out, err = run_translate(scorable, capsys, "--vector", json.dumps(VECTOR))
+    assert one_line_error(code, out, err) == (
+        "a vector needs its round: without one, real messages could not be told from random vectors on development"
+    )
+    code, out, err = run_translate(scorable, capsys)  # neither
+    assert "--round" in one_line_error(code, out, err)
+
+
+def test_translate_vector_with_a_round_uses_the_vector(scorable, monkeypatch, capsys):
+    from neuralese.messages.agents import Speaker
+
+    def refuse(self, *args, **kwargs):
+        raise AssertionError("the speaker must not be called when a vector is given")
+
+    seen = []
+    real = commands.translate_vector
+
+    def spy(vector, contexts, cutoff, *rest, **kwargs):
+        seen.append((vector, contexts, cutoff))
+        return real(vector, contexts, cutoff, *rest, **kwargs)
+
+    monkeypatch.setattr(Speaker, "forward", refuse)
+    monkeypatch.setattr(commands, "translate_vector", spy)
+    code, out, err = run_translate(scorable, capsys, *with_round(SPLIT, "--vector", json.dumps(VECTOR)))
+    assert (code, err) == (0, "")
+    (vector, contexts, cutoff), = seen
+    assert vector.dtype == torch.float32 and vector.tolist() == VECTOR
+    assert len(contexts) == TINY.translate_contexts
+    assert sorted(contexts[0].colours) == sorted(tuple(c) for c in SPLIT["colours"])  # the given round comes first
+    assert contexts[0].colours[contexts[0].target] == (10, 80, 50)
+    translator = json.loads((scorable / "messages" / "translator.json").read_text())
+    assert cutoff == translator["cutoffs"]["split"]
+    assert "condition: split" in out
+
+
+def test_translate_without_a_vector_gives_the_speaker_the_round_in_its_keyed_order(scorable, monkeypatch, capsys):
+    from neuralese.messages.agents import Speaker
+    from neuralese.messages.contexts import Context, shuffled
+
+    heard = []
+    real = Speaker.forward
+
+    def spy(self, colours, target):
+        heard.append((colours.tolist(), target.tolist()))
+        return real(self, colours, target)
+
+    monkeypatch.setattr(Speaker, "forward", spy)
+    assert run_translate(scorable, capsys, *with_round(CLOSE))[0] == 0
+    expected = shuffled(Context(tuple(tuple(c) for c in CLOSE["colours"]), 0), "speaker:" + canonical(CLOSE))
+    assert heard == [([[list(c) for c in expected.colours]], [expected.target])]
+
+
+def test_translate_generates_the_other_contexts_from_the_canonical_round_key(scorable, monkeypatch, capsys):
+    from neuralese.messages.contexts import generate_context, key_generator
+
+    seen = []
+    real = commands.translate_vector
+
+    def spy(vector, contexts, *rest, **kwargs):
+        seen.append(contexts)
+        return real(vector, contexts, *rest, **kwargs)
+
+    monkeypatch.setattr(commands, "translate_vector", spy)
+    reordered = '{"target": 0, "colours": [[10, 80, 50], [130, 80, 50], [250, 80, 50]]}'  # the same round, another spelling
+    assert run_translate(scorable, capsys, "--round", reordered)[0] == 0
+    generator = key_generator("translate:" + canonical(FAR))
+    wanted = [generate_context((10, 80, 50), "far", generator, settings=TINY) for _ in range(TINY.translate_contexts - 1)]
+    assert seen[0][1:] == wanted
+
+
+def test_translate_shows_development_then_final_score(scorable, capsys):
+    write_verdict(scorable, "development", value=0.9137)
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert (code, err) == (0, "")
+    score_lines = out.splitlines()[4:]
+    assert score_lines[0] == "score (development): PASS"
+    assert len(score_lines) == 5  # the heading and one line for each of the four deciding cells
+    verdict = json.loads((scorable / "messages" / "scores" / "development" / "verdict.json").read_text())
+    for what, line in zip(verdict["deciding"], score_lines[1:]):
+        cell = verdict["cells"][what]
+        place, measure, condition = what.split("/")[1:]
+        assert f"{place} {measure} on {condition}" in line
+        assert f"translator {cell['translator']:.3f}" in line
+        assert f"{cell['best_baseline']} {cell['best_baseline_value']:.3f}" in line
+        assert f"{cell['best_control']} {cell['best_control_value']:.3f}" in line
+    write_verdict(scorable, "final", value=0.8213, passed=False)
+    code, out, _ = run_translate(scorable, capsys, *with_round(FAR))
+    score_lines = out.splitlines()[4:]
+    assert score_lines[0] == "score (test): FAIL"
+    assert "translator 0.821" in score_lines[1] and "translator 0.914" not in out
+
+
+def test_translate_rejects_a_triple_with_no_condition(scorable, capsys):
+    message = one_line_error(*run_translate(scorable, capsys, *with_round(NO_CONDITION)))
+    for distance in ("10.43", "24.95", "14.51"):
+        assert distance in message
+    assert "none of far, split or close" in message
+
+
+def test_translate_context_error_is_exit_2(scorable, monkeypatch, capsys):
+    def fail(*args, **kwargs):
+        raise ContextError("no far context for target (10, 80, 50) within 5 candidates")
+
+    monkeypatch.setattr(commands, "generate_context", fail)
+    message = one_line_error(*run_translate(scorable, capsys, *with_round(FAR)))
+    assert message == "no far context for target (10, 80, 50) within 5 candidates"
+
+
+def test_translate_rejects_repeated_colours_and_other_lightness(scorable, capsys):
+    repeated = {"colours": [[10, 50, 50], [10, 50, 50], [200, 50, 50]], "target": 0}
+    greys = {"colours": [[10, 0, 50], [200, 0, 50], [120, 80, 50]], "target": 2}
+    lighter = {"colours": [[10, 80, 40], [130, 80, 50], [250, 80, 50]], "target": 0}
+    message = one_line_error(*run_translate(scorable, capsys, *with_round(repeated)))
+    assert "colours 0 and 1" in message and "0.00" in message and "3.5" in message
+    message = one_line_error(*run_translate(scorable, capsys, *with_round(greys)))
+    assert "colours 0 and 1" in message and "0.00" in message
+    message = one_line_error(*run_translate(scorable, capsys, *with_round(lighter)))
+    assert "lightness" in message and "50" in message and "40" in message
+
+
+@pytest.mark.parametrize(
+    ("flags", "reason"),
+    [
+        (("--round", '{"colours": [[10, 80, 50]', ), "not valid JSON"),
+        (("--round", "[1, 2]"), "object"),
+        (("--round", json.dumps({"colours": FAR["colours"]})), "exactly"),
+        (("--round", json.dumps({**FAR, "extra": 1})), "exactly"),
+        (("--round", json.dumps({"colours": FAR["colours"][:2], "target": 0})), "three"),
+        (("--round", json.dumps({"colours": [[10, 80], [130, 80, 50], [250, 80, 50]], "target": 0})), "three"),
+        (("--round", json.dumps({"colours": "red", "target": 0})), "three"),
+        (("--round", json.dumps({"colours": [[10.5, 80, 50], [130, 80, 50], [250, 80, 50]], "target": 0})), "integer"),
+        (("--round", json.dumps({"colours": [[10.0, 80, 50], [130, 80, 50], [250, 80, 50]], "target": 0})), "integer"),
+        (("--round", json.dumps({"colours": [[True, 80, 50], [130, 80, 50], [250, 80, 50]], "target": 0})), "integer"),
+        (("--round", json.dumps({"colours": FAR["colours"], "target": True})), "integer"),
+        (("--round", json.dumps({"colours": FAR["colours"], "target": 1.0})), "integer"),
+        (("--round", json.dumps({"colours": [[400, 80, 50], [130, 80, 50], [250, 80, 50]], "target": 0})), "hue"),
+        (("--round", json.dumps({"colours": [[-1, 80, 50], [130, 80, 50], [250, 80, 50]], "target": 0})), "hue"),
+        (("--round", json.dumps({"colours": [[10, 101, 50], [130, 80, 50], [250, 80, 50]], "target": 0})), "saturation"),
+        (("--round", json.dumps({"colours": FAR["colours"], "target": 3})), "target"),
+        (("--round", json.dumps({"colours": FAR["colours"], "target": -1})), "target"),
+        (("--round", json.dumps(FAR), "--seed", "7"), "seed 7"),
+        (("--round", json.dumps(FAR), "--seed", "-1"), "seed -1"),
+        (("--round", json.dumps(FAR), "--vector", "[1, 2, 3]"), "4 numbers"),
+        (("--round", json.dumps(FAR), "--vector", "[1, 2, 3, 4, 5]"), "4 numbers"),
+        (("--round", json.dumps(FAR), "--vector", "[1, NaN, 0, 0]"), "finite"),
+        (("--round", json.dumps(FAR), "--vector", "[1, Infinity, 0, 0]"), "finite"),
+        (("--round", json.dumps(FAR), "--vector", "[1, 1e999, 0, 0]"), "finite"),
+        (("--round", json.dumps(FAR), "--vector", "[1, 1e300, 0, 0]"), "finite"),
+        (("--round", json.dumps(FAR), "--vector", "[1, " + "9" * 400 + ", 0, 0]"), "finite"),
+        (("--round", json.dumps(FAR), "--vector", "[1, true, 0, 0]"), "number"),
+        (("--round", json.dumps(FAR), "--vector", '[1, "2", 0, 0]'), "number"),
+        (("--round", json.dumps(FAR), "--vector", "[1, 2, 3, 4"), "not valid JSON"),
+        (("--round", json.dumps(FAR), "--vector", '{"a": 1}'), "list"),
+    ],
+)
+def test_translate_rejects_bad_vectors_and_rounds(scorable, capsys, flags, reason):
+    message = one_line_error(*run_translate(scorable, capsys, *flags))
+    assert reason in message
+
+
+def test_translate_checks_the_input_before_loading_anything(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(commands, "current_settings", lambda: TINY)
+    message = one_line_error(*run_translate(tmp_path / "nothing", capsys, *with_round(NO_CONDITION)))
+    assert "none of far, split or close" in message  # not "translator.json is missing"
+
+
+def test_translate_json_has_the_same_fields(scorable, capsys):
+    code, out, err = run_translate(scorable, capsys, *with_round(SPLIT, "--seed", "1", "--json"))
+    assert (code, err) == (0, "")
+    shown = json.loads(out)
+    assert set(shown) == {"english", "declined", "closeness", "condition", "seed", "score"}
+    assert isinstance(shown["declined"], bool) and isinstance(shown["closeness"], float)
+    assert (shown["condition"], shown["seed"], shown["score"]) == ("split", 1, None)
+    assert (shown["english"] is None) == shown["declined"]
+    verdict = write_verdict(scorable, "development")
+    shown = json.loads(run_translate(scorable, capsys, *with_round(SPLIT, "--json"))[1])
+    assert set(shown["score"]) == {"split", "passed", "cells"}
+    assert shown["score"] == {"split": "development", "passed": True, "cells": json.loads(json.dumps(verdict.cells))}
+    write_verdict(scorable, "final", passed=False)
+    shown = json.loads(run_translate(scorable, capsys, *with_round(SPLIT, "--json"))[1])
+    assert (shown["score"]["split"], shown["score"]["passed"]) == ("test", False)
+
+
+def test_translate_seeds_change_the_message_not_the_round(scorable, capsys):
+    shown = [json.loads(run_translate(scorable, capsys, *with_round(CLOSE, "--seed", str(s), "--json"))[1]) for s in TINY.agent_seeds]
+    assert [s["seed"] for s in shown] == list(TINY.agent_seeds)
+    assert len({s["closeness"] for s in shown}) > 1  # three different speakers and listeners
+
+
+def test_translate_ignores_a_score_for_an_earlier_translator(scorable, capsys):
+    write_verdict(scorable, "development", sha="b" * 64)
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert (code, err) == (0, "")
+    assert out.splitlines()[4] == "score: not yet scored (the stored score is for an earlier translator)"
+    assert "PASS" not in out and "0.914" not in out
+    shown = json.loads(run_translate(scorable, capsys, *with_round(FAR, "--json"))[1])
+    assert shown["score"] is None
+
+
+def test_translate_skips_a_stale_final_for_a_matching_development_score(scorable, capsys):
+    write_verdict(scorable, "final", sha="c" * 64, value=0.8213)
+    write_verdict(scorable, "development", value=0.9137)
+    out = run_translate(scorable, capsys, *with_round(FAR))[1]
+    assert out.splitlines()[4] == "score (development): PASS"
+    assert "0.914" in out and "0.821" not in out
+    assert "earlier translator" not in out
+
+
+def test_translate_with_a_matching_final_ignores_the_development_score(scorable, capsys):
+    write_verdict(scorable, "final", value=0.8213)
+    write_verdict(scorable, "development", sha="d" * 64, value=0.9137)
+    out = run_translate(scorable, capsys, *with_round(FAR))[1]
+    assert out.splitlines()[4] == "score (test): PASS" and "0.821" in out and "0.914" not in out
+
+
+def test_translate_with_an_unreadable_score_is_a_known_error(scorable, capsys):
+    folder = scorable / "messages" / "scores" / "development"
+    folder.mkdir(parents=True)
+    (folder / "verdict.json").write_text("{not json")
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert code == 3 and out == "" and "verdict.json" in err and err.count("\n") == 1
+
+
+def test_translate_before_training_names_the_command(tmp_path, capsys):
+    code, out, err = run_translate(tmp_path / "artifacts", capsys, *with_round(FAR))
+    assert code == 3 and out == ""
+    assert "Run: neuralese messages train" in err and err.count("\n") == 1 and "Traceback" not in err
+
+
+def test_translate_without_the_translator_names_the_translator_step(scorable, capsys):
+    (scorable / "messages" / "translator.json").unlink()
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert code == 3 and "Run: neuralese messages train --step translator" in err
+
+
+def test_translate_with_a_changed_agent_stops_with_the_stored_record_message(scorable, capsys):
+    (scorable / "messages" / "agents-seed1.pt").write_bytes(b"another file")
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert code == 3 and "translator.json" in err and "Run: neuralese messages train" in err
+
+
+def test_translate_does_not_need_a_passed_gate(scorable, capsys):
+    (scorable / "messages" / "gates.json").unlink()
+    assert run_translate(scorable, capsys, *with_round(FAR))[0] == 0

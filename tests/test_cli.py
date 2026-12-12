@@ -130,3 +130,17 @@ def test_cli_messages_train_parses_step_and_artifacts():
     with pytest.raises(SystemExit) as stopped:
         parser.parse_args(["messages", "train", "--step", "scores"])
     assert stopped.value.code == 2
+
+
+def test_cli_messages_translate_parses_round_vector_seed_json_and_artifacts():
+    import pytest
+
+    parser, _ = cli._build_parser()
+    default = parser.parse_args(["messages", "translate"])
+    assert (default.group, default.action, default.handler) == ("messages", "translate", "run_translate")
+    assert (default.round, default.vector, default.seed, default.json, default.artifacts) == (None, None, 0, False, "artifacts")
+    args = parser.parse_args(["messages", "translate", "--round", "{}", "--vector", "[]", "--seed", "2", "--json", "--artifacts", "x"])
+    assert (args.round, args.vector, args.seed, args.json, args.artifacts) == ("{}", "[]", 2, True, "x")
+    with pytest.raises(SystemExit) as stopped:
+        parser.parse_args(["messages", "translate", "--seed", "one"])
+    assert stopped.value.code == 2

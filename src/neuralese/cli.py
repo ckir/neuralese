@@ -1,4 +1,4 @@
-"""Command line entry point: `neuralese stage0 check | measure | count | pair` and `neuralese messages train | score`."""
+"""Command line entry point: `neuralese stage0 check | measure | count | pair` and `neuralese messages train | score | translate`."""
 
 import argparse
 import re
@@ -82,6 +82,13 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
     score.add_argument("--json", action="store_true", help="print one JSON object with the verdict and the records instead of the report")
     score.add_argument("--artifacts", default="artifacts", metavar="DIR", help="where the trained parts are, under DIR/messages (default artifacts)")
     score.set_defaults(handler="run_score")
+    translate = message_actions.add_parser("translate", help="translate one round's message (or a given vector) into English, with its closeness and stored score")
+    translate.add_argument("--round", metavar="JSON", help='the round: {"colours": [[h, s, l], [h, s, l], [h, s, l]], "target": 0, 1 or 2}')
+    translate.add_argument("--vector", metavar="JSON", help="a list of numbers to translate in place of the speaker's message (needs --round)")
+    translate.add_argument("--seed", type=int, default=0, help="which of the agent seeds speaks (default 0)")
+    translate.add_argument("--json", action="store_true", help="print one JSON object instead of the lines")
+    translate.add_argument("--artifacts", default="artifacts", metavar="DIR", help="where the trained parts are, under DIR/messages (default artifacts)")
+    translate.set_defaults(handler="run_translate")
     return parser, {"stage0": stage0, "messages": messages}
 
 
