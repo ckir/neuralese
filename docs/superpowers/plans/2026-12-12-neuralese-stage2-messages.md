@@ -118,10 +118,11 @@ docs/measurements/2026-12-stage2.md   gate numbers, timings and the development 
   - `class CorpusLayoutError(ValueError)`.
   - `normalise(text: str) -> str`: lower-case; every character outside `[a-z0-9']` becomes a space; runs of whitespace collapse to one space; strip.
   - `load_corpus(path: Path) -> Corpus`.
+  - `tests/messages_corpus.py` also has `tiny_settings() -> Settings`: `Settings(listener_embed=8, listener_hidden=16, listener_epochs=20, listener_batch=16, listener_lr=0.01, listener_min_count=1, agent_hidden=16, message_width=4, message_norm=2.0, channel_noise=0.2, agent_epochs=20, agent_batch=16, agent_lr=0.01, translate_contexts=3, transfer_contexts=3, bank_per_condition=4, inventory_grid=(1, 2), k_grid=(1, 3))` (every other field at its default; three agent seeds stay, since the seed figure refuses fewer). MEASURED in a scratch probe on this corpus recipe with 3 games per part: the tiny listener reached 1.000 on development for init seeds 10, 20 and 0; the tiny agents 0.975 to 1.000 for seeds 0, 1, 2 (0.926 to 1.000 with noise 0.5, hence 0.2). Every test below that trains on the synthetic corpus uses `tiny_settings()`.
   - `half_of(game: str) -> str`: `"A"` if `int(hashlib.sha256(f"1:{game}".encode()).hexdigest(), 16) % 2 == 0` else `"B"`.
   - `build_inventory(rounds: list[Round], threshold: int) -> list[str]`: descriptions used at least `threshold` times in `rounds`, ordered by (-count, description). Every caller passes half-A training rounds.
   - `split_rounds(corpus: Corpus, split: str, *, half: str | None = None) -> list[Round]`: rounds whose `scoring.splits.split_of(round.game)` is `split`; with `half`, only `split == "train"` is allowed (else ValueError) and only games with `half_of(game) == half`.
-  - `tests/messages_corpus.py`: `write_corpus(path: Path, *, games_per_part: int = 3, rounds_per_game: int = 30, seed: int = 0) -> Path`, writing all 36 columns in the measured header order: `gameid,clkTime,roundNum,condition,clickStatus,clickColH,clickColS,clickColL,clickLocS,clickLocL,alt1Status,alt1ColH,alt1ColS,alt1ColL,alt1LocS,alt1LocL,alt2Status,alt2ColH,alt2ColS,alt2ColL,alt2LocS,alt2LocL,targetD1Diff,targetD2Diff,D1D2Diff,outcome,msgTime,role,contents,workerid_uniq,numOutcome,numRawWords,numRawChars,numCleanChars,numCleanWords,source` (columns the loader does not read get any plausible value, for example 0 or `human`). Game ids are `g0`, `g1`, ... scanned in order, keeping the first `games_per_part` ids in each of train half A, train half B, development and test (by `split_of` and `half_of`), so every part is populated. Colours: far rounds put the distractors 120 and 240 hue degrees from the target at saturation 80; split rounds one distractor 10 degrees away and one 180; close rounds 8 and 16 degrees away; targets uniform in hue from `random.Random(seed)`. The target's hue decides the speaker's words (0-59 "red", 60-119 "yellow", 120-179 "green", 180-239 "cyan", 240-299 "blue", 300-359 "pink"), so tiny models can learn it; conditions cycle far, split, close; every 10th round has only a listener row; every 7th has two speaker rows; `outcome` is `true` except every 9th round.
+  - `tests/messages_corpus.py`: `write_corpus(path: Path, *, games_per_part: int = 3, rounds_per_game: int = 30, seed: int = 0) -> Path`, writing all 36 columns in the measured header order: `gameid,clkTime,roundNum,condition,clickStatus,clickColH,clickColS,clickColL,clickLocS,clickLocL,alt1Status,alt1ColH,alt1ColS,alt1ColL,alt1LocS,alt1LocL,alt2Status,alt2ColH,alt2ColS,alt2ColL,alt2LocS,alt2LocL,targetD1Diff,targetD2Diff,D1D2Diff,outcome,msgTime,role,contents,workerid_uniq,numOutcome,numRawWords,numRawChars,numCleanChars,numCleanWords,source` (columns the loader does not read get any plausible value, for example 0 or `human`). Game ids are `g0`, `g1`, ... scanned in order, keeping the first `games_per_part` ids in each of train half A, train half B, development and test (by `split_of` and `half_of`), so every part is populated. Colours: each round draws three distinct buckets b0 (target), b1, b2 from `random.Random(seed).sample(range(6), 3)`; every colour is the bucket centre `(60 * b + 30, 80, 50)`. The target's bucket gives the speaker's word ("red", "yellow", "green", "cyan", "blue", "pink" for buckets 0 to 5), so the word always tells the target apart; the `condition` labels cycle far, split, close and need not match `condition_of` (no test relies on that); a second speaker line, where there is one, says "too"; every 10th round has only a listener row; every 7th has two speaker rows; `outcome` is `true` except every 9th round.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -227,7 +228,7 @@ def test_vocabulary_unknown_and_truncation():
     assert v.encode(" ".join(["red"] * 30), 20) == [2] * 20
 def test_listener_is_permutation_equivariant()      # permuting the 3 colours permutes the logits the same way (atol 1e-6)
 def test_listener_ignores_corpus_slot_order()       # trained on synthetic rounds: accuracy on rounds with colours reversed equals accuracy on the original order
-def test_listener_learns_the_synthetic_corpus()     # tiny settings (epochs 30, hidden 16, embed 8): development accuracy >= 0.9
+def test_listener_learns_the_synthetic_corpus()     # tiny_settings(): development accuracy >= 0.9 (measured 1.000)
 def test_training_is_deterministic_for_a_seed()     # two runs, same seed -> identical state dicts; different seed -> different
 def test_beliefs_build_no_graph()   # beliefs on a listener in train mode returns a tensor with requires_grad False
 def test_beliefs_are_floored_distributions()        # shape [N, K, V, 3], each row sums to 1 within 1e-6, min >= floor / (1 + 3 * floor)
@@ -286,7 +287,7 @@ def test_failed_yardstick_exits_3_and_blocks_later_steps(tmp_path, monkeypatch, 
 
 Not for a subagent: it takes a timing and decides whether the stage continues.
 
-- [ ] **Step 1:** Check that no other measurement is running (`ps aux | grep -c "[n]euralese"` prints 0). Run `/usr/bin/time -v uv run neuralese messages train --step listeners` in the background, twice (the second run overwrites the first), with no tool calls while each runs. Record each run's wall time and `Maximum resident set size` from the `time -v` output.
+- [ ] **Step 1:** Check that no other measurement is running: `pgrep -af 'neuralese (messages|stage0) '` prints nothing. First prove the probe can see one: `bash -c 'exec -a "neuralese messages control" sleep 30' &`, run the same `pgrep` as a separate command and see that line (in one command line with the control, `pgrep -f` would also match the shell that holds the control's name), then kill it. Record that background load outside this session (the OS, other users' processes) was not controlled. Run `/usr/bin/time -v uv run neuralese messages train --step listeners` in the background, twice (the second run overwrites the first), with no tool calls while each runs. Record each run's wall time and `Maximum resident set size` from the `time -v` output.
 - [ ] **Step 2:** Write `docs/measurements/2026-12-stage2.md`, section "Yardstick": both runs' times as a range; the scoring listener's accuracy overall, per condition and per condition and human outcome; agreement with human clicks; inventory coverage per T; the same for the translator's listener, marked "for information".
 - [ ] **Step 3:** If `passed` is false: commit the measurements doc, STOP, and report to the owner (spec: "stop and report before building the translator"). Otherwise commit (`docs: stage 2 yardstick measured`) and continue.
 
@@ -316,7 +317,7 @@ def test_listener_pick_follows_the_colour_when_slots_are_reshuffled()   # spec t
 def test_speaker_message_does_not_depend_on_slot_order()   # same colours and target in another order -> same message within 1e-5
 def test_agent_beliefs_build_no_graph()   # agent_beliefs on a listener in train mode returns a tensor with requires_grad False
 def test_noise_only_in_training()                    # agent_beliefs twice on the same input -> identical
-def test_agents_learn_the_synthetic_game()           # tiny settings (keep three agent seeds everywhere: the seed figure refuses fewer): development success >= 0.9
+def test_agents_learn_the_synthetic_game()           # tiny_settings(), each of the three seeds: development success >= 0.9 (measured 0.975 to 1.000)
 def test_agent_training_is_deterministic_for_a_seed()
 def test_agent_gate_passes_and_fails()               # perfect success -> passed; success exactly 1/3 everywhere -> not passed, condition named; per_seed has three values
 def test_train_agents_step_needs_a_passed_yardstick(tmp_path, monkeypatch)   # no gates.json -> exit 3 naming "yardstick"
@@ -331,7 +332,7 @@ def test_load_agents_with_wrong_seed_names_the_field(tmp_path)   # RecordError m
 
 ### Task 7: STOP POINT 2 - the agents on the real corpus (TOP-LEVEL ONLY)
 
-- [ ] **Step 1:** Field clear as in Task 5. Run `/usr/bin/time -v uv run neuralese messages train --step agents` in the background twice, idle while it runs; record both wall times and maximum resident set sizes.
+- [ ] **Step 1:** Field clear, with its control, as in Task 5. Run `/usr/bin/time -v uv run neuralese messages train --step agents` in the background twice, idle while it runs; record both wall times and maximum resident set sizes.
 - [ ] **Step 2:** Add section "Agents" to `docs/measurements/2026-12-stage2.md`: times as a range, development success per condition and per seed, margins and both figures.
 - [ ] **Step 3:** If the gate failed in any condition: commit, STOP, report to the owner. Otherwise commit (`docs: stage 2 agents measured`) and continue.
 
@@ -462,6 +463,7 @@ def test_score_end_to_end_on_the_synthetic_corpus(tmp_path, monkeypatch)   # tin
 
 **Files:**
 - Modify: `src/neuralese/messages/commands.py`, `src/neuralese/cli.py`
+- Create: `README.md`
 - Test: additions to `tests/test_messages_commands.py`, `tests/test_cli.py`
 
 **Interfaces:**
@@ -490,11 +492,12 @@ def test_translate_before_training_names_the_command(tmp_path, capsys)   # "Run:
 - [ ] **Step 2: Run them to see them fail.**
 - [ ] **Step 3: Implement** as specified.
 - [ ] **Step 4: Run the tests**; expect all pass.
-- [ ] **Step 5: Commit** - `feat: messages translate for a round or a bare vector`
+- [ ] **Step 5: Write `README.md`**: one paragraph on what the project is, the three `neuralese messages` commands with one example each, and a section "Honest limits" holding, word for word, the spec's first and third limits ("A good score means the translator is right about what the tests cover. It does not mean it reads everything the model is thinking." and "The messages half translates agents trained here on a colour game, not production AI systems."); the second limit is about the thoughts half and is added with stage 3.
+- [ ] **Step 6: Commit** - `feat: messages translate for a round or a bare vector; README`
 
 ### Task 12: Development run, timings and report (TOP-LEVEL ONLY)
 
-- [ ] **Step 1:** Field clear. In the background and idle each time: `/usr/bin/time -v uv run neuralese messages train --step translator`, then `/usr/bin/time -v uv run neuralese messages score --json > artifacts/messages/dev-score.json`, each twice; record the wall times and maximum resident set sizes.
+- [ ] **Step 1:** Field clear, with its control, as in Task 5. In the background and idle each time: `/usr/bin/time -v uv run neuralese messages train --step translator`, then `/usr/bin/time -v uv run neuralese messages score --json > artifacts/messages/dev-score.json`, each twice; record the wall times and maximum resident set sizes.
 - [ ] **Step 2:** Add sections "Translator" (the chosen T and k, the calibration table, the cut-offs, feasibility) and "Development result" (the verdict, the four deciding records, per-condition parts, both controls' acceptance rates, the agent's own transfer target accuracy, times as ranges, peak memory) to `docs/measurements/2026-12-stage2.md`. Commit `docs: stage 2 development result`.
 - [ ] **Step 3:** Report to the owner. `messages score --final` is run only on the owner's word, once.
 
@@ -507,4 +510,4 @@ def test_translate_before_training_names_the_command(tmp_path, capsys)   # "Run:
 
 ## Stand-downs
 
-Panel review of this plan (2026-12-12): a solo round and three agy rounds (`.clavity/scratch/neuralese-stage2-panel/round1.md` to `round3.md`). Every finding was verified and FOLDED: 4 solo, 21 in round 1, 6 in round 2, and in round 3 (verdict CLEAN) three gaps named in its answers. None was discarded below the floor or accepted unverified. Panel verdict: GREEN.
+Panel review of this plan (2026-12-12): a solo round and three agy rounds (`.clavity/scratch/neuralese-stage2-panel/round1.md` to `round3.md`). Every finding was checked (by reading the plan, spec and code it cited, and by measurement where it made a factual claim about data or numbers: float32 0.2, the 17 GB bank tensor, the `.final.json` suffix, `/usr/bin/time`) and FOLDED: 4 solo, 21 in round 1, 6 in round 2, and in round 3 (verdict CLEAN) three gaps named in its answers. None was discarded below the floor or accepted unverified. Panel verdict: GREEN.
