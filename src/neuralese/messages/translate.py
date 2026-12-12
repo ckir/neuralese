@@ -1,6 +1,7 @@
 """The translator: belief matching of an agent message against human descriptions, decline cut-offs and the choice of T."""
 
 import json
+import math
 import os
 import uuid
 from dataclasses import dataclass
@@ -24,6 +25,10 @@ CONDITIONS = ("far", "split", "close")
 DECIDING = ("split", "close")  # the conditions whose transfer scores decide T
 MEASURES = ("agree", "target")
 KINDS = ("real", "random_direction", "unrelated")
+
+
+class NoFiniteCloseness(ValueError):
+    """The vector's best divergence is not a finite number (its entries are too large for the agent listener to read)."""
 
 
 @dataclass(frozen=True)
@@ -109,6 +114,8 @@ def translate_vector(
     p_human = beliefs(listener, listener.encode_text(inventory), colours, floor=settings.probability_floor)
     values, indices = best_matches(divergence(p_agent, p_human))
     closeness = float(values[0])
+    if not math.isfinite(closeness):
+        raise NoFiniteCloseness("the vector gives no finite closeness: its entries are too large to match")
     declined = closeness > cutoff
     return Match(None if declined else inventory[int(indices[0])], closeness, declined)
 

@@ -1139,6 +1139,13 @@ def test_translate_rejects_bad_vectors_and_rounds(scorable, capsys, flags, reaso
     assert reason in message
 
 
+@pytest.mark.parametrize("flags", [(), ("--json",)])
+def test_translate_a_vector_too_large_to_match_is_an_input_error(scorable, capsys, flags):
+    huge = json.dumps([3e38, -3e38, *[3e38] * (TINY.message_width - 2)])  # finite in float32, but its beliefs are NaN
+    message = one_line_error(*run_translate(scorable, capsys, *with_round(FAR, "--vector", huge, *flags)))
+    assert message == "the vector gives no finite closeness: its entries are too large to match"
+
+
 def test_translate_checks_the_input_before_loading_anything(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(commands, "current_settings", lambda: TINY)
     message = one_line_error(*run_translate(tmp_path / "nothing", capsys, *with_round(NO_CONDITION)))

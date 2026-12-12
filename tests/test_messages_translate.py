@@ -189,6 +189,16 @@ def test_translate_vector_refuses_an_empty_inventory_or_no_contexts():
         translate_vector(vector, [], 1.0, agent, listener, vocabulary, INVENTORY, settings=SETTINGS)
 
 
+def test_translate_vector_with_no_finite_closeness_raises_a_named_error_not_an_index_error():
+    listener, vocabulary, agent = untrained_models()
+    with torch.no_grad():
+        agent.message_encoder[0].weight.fill_(1.0)  # the sum of the entries overflows float32: inf, then NaN beliefs
+    huge = torch.full((SETTINGS.message_width,), 3e38)  # every entry is finite in float32
+    with pytest.raises(translate.NoFiniteCloseness, match="no finite closeness"):
+        translate_vector(huge, CONTEXTS, 1.0, agent, listener, vocabulary, INVENTORY, settings=SETTINGS)
+    assert issubclass(translate.NoFiniteCloseness, ValueError)
+
+
 # --- the choice of T --------------------------------------------------------------------------------
 
 

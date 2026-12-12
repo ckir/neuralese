@@ -22,7 +22,7 @@ from neuralese.messages.corpus import CorpusLayoutError, build_inventory, load_c
 from neuralese.messages.listener import load_listener, save_listener, train_listener
 from neuralese.messages.score import refuse_existing_final, render_verdict, score_split, write_development, write_final_set
 from neuralese.messages.settings import Settings
-from neuralese.messages.translate import calibrate, load_translator, save_translator, translate_vector
+from neuralese.messages.translate import NoFiniteCloseness, calibrate, load_translator, save_translator, translate_vector
 from neuralese.provenance import code_version, sha256_file
 from neuralese.records import RecordError
 from neuralese.scoring.record import FinalExistsError, to_json
@@ -521,16 +521,19 @@ def _translate(root: Path, args: argparse.Namespace) -> int:
     except ContextError as error:
         raise InputError(str(error)) from None
     contexts = [shuffled(Context(colours, target), "round:" + key), *generated]
-    match = translate_vector(
-        vector,
-        contexts,
-        translator["cutoffs"][condition],
-        agent_listener,
-        listener,
-        vocabulary,
-        translator["inventory"],
-        settings=settings,
-    )
+    try:
+        match = translate_vector(
+            vector,
+            contexts,
+            translator["cutoffs"][condition],
+            agent_listener,
+            listener,
+            vocabulary,
+            translator["inventory"],
+            settings=settings,
+        )
+    except NoFiniteCloseness as error:
+        raise InputError(str(error)) from None
     if args.json:
         document = {
             "english": match.description,

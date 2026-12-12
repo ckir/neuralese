@@ -48,7 +48,7 @@ uv run neuralese messages translate --round '{"colours": [[10, 80, 50], [20, 80,
 ```
 
 `--vector` translates a list of 16 numbers in place of the speaker's message. It needs `--round`, because
-the round's contexts and decline cut-off decide what the vector means. `--seed` picks which of the agent
+the round's contexts and decline cut-off decide what the vector means. The vector is matched as given: it is not rescaled to the length of the speaker's messages. `--seed` picks which of the agent
 seeds 0, 1 and 2 reads the round (default 0), and `--json` prints one JSON object.
 
 ```
