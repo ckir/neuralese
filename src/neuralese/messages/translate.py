@@ -10,6 +10,7 @@ import torch
 
 from neuralese import records
 from neuralese.messages.agents import AgentListener, Speaker, agent_beliefs
+from neuralese.messages.baselines import direct_pool, neighbours, vote
 from neuralese.messages.contexts import Context, key_generator, round_contexts
 from neuralese.messages.corpus import Round, build_inventory
 from neuralese.messages.items import agent_picks, item_scores, speaker_messages
@@ -135,8 +136,58 @@ def choose_threshold(table: list[dict], *, decline_limit: float) -> tuple[int, b
     return min(table, key=lambda entry: (worst(entry), -entry["threshold"]))["threshold"], False
 
 
+def choose_direct_k(scores: dict[int, dict]) -> int:
+    """The k whose four deciding scores (agree and target, split and close) have the largest minimum; a tie goes to the smaller k.
+
+    `scores` maps each k to {condition: {measure: score}}, the shape of a calibration table row's "scores".
+    """
+    if not scores:
+        raise ValueError("the table of neighbour counts is empty")
+
+    def minimum(k: int) -> float:
+        return min(scores[k][condition][measure] for condition in DECIDING for measure in MEASURES)
+
+    return max(sorted(scores), key=lambda k: (minimum(k), -k))
+
+
 def _share(mask: torch.Tensor) -> float:
     return float(mask.to(torch.float64).mean())
+
+
+def _mean_scores(scored: list[dict[str, torch.Tensor]], rows_of: dict[str, torch.Tensor]) -> dict[str, dict[str, float]]:
+    """{condition: {measure: score}}: the mean over a condition's rounds and over the seeds (`scored` has one item_scores result per seed)."""
+    return {
+        condition: {measure: float(torch.cat([part[measure][rows] for part in scored]).mean()) for measure in MEASURES}
+        for condition, rows in rows_of.items()
+    }
+
+
+def _choose_direct_k(
+    train_rounds: list[Round],
+    agents: dict[int, tuple[Speaker, AgentListener]],
+    vectors: dict[int, dict[str, torch.Tensor]],
+    picks: dict[int, torch.Tensor],
+    rows_of: dict[str, torch.Tensor],
+    transfer_contexts: list[list[Context]],
+    listener: HumanListener,
+    vocabulary: Vocabulary,
+    settings: Settings,
+) -> int:
+    """The direct baseline's neighbour count, chosen on the development rounds with the translator's listener.
+
+    Each seed has a pool of its own speaker's messages for the human-correct `train_rounds`. The seed's real
+    development messages find their nearest pool messages once, for the largest k; the smaller k read the first
+    columns (`neighbours` orders equal similarities by pool index, so this is what a separate search would find).
+    """
+    grid = list(dict.fromkeys(settings.k_grid))
+    found = {k: [] for k in grid}
+    for seed in sorted(agents):
+        pool = direct_pool(train_rounds, agents[seed][0])
+        similarities, indices = neighbours(pool, vectors[seed]["real"], max(grid))
+        for k in grid:
+            english = vote(pool, similarities, indices, k)
+            found[k].append(item_scores(english, picks[seed], transfer_contexts, listener, vocabulary))
+    return choose_direct_k({k: _mean_scores(found[k], rows_of) for k in grid})
 
 
 @torch.inference_mode()
@@ -154,13 +205,14 @@ def calibrate(
 
     `listener` is the translator's own (half A) listener: it makes the human beliefs for matching and the human
     picks of the deciding scores. `half_a_rounds` feed the inventories; `train_rounds` (both halves) are for
-    the direct baseline's neighbour count, which the next task adds. Each development round's contexts are
+    the direct baseline's neighbour count k. Each development round's contexts are
     generated once and reused for every T, seed and kind of vector, and so are its human beliefs: the
     inventories of the grid are prefixes of the smallest one, so the beliefs over the smallest are computed
     once and the other inventories read the leading columns.
 
-    Returns {"threshold", "inventory", "cutoffs": {far, split, close}, "feasible", "table"}; `table` has one row
-    per T with its inventory size, cut-offs, declined shares, control acceptance rates and development scores.
+    Returns {"threshold", "inventory", "cutoffs": {far, split, close}, "feasible", "table", "direct_k"}; `table` has
+    one row per T with its inventory size, cut-offs, declined shares, control acceptance rates and development
+    scores. `direct_k` is the k of `settings.k_grid` whose four deciding development scores have the largest minimum.
     """
     _check_vocabulary(listener, vocabulary)
     if not agents:
@@ -227,19 +279,14 @@ def calibrate(
             for kind in accepted:
                 accepted[kind][condition] = _share(pooled[kind] <= cutoff)
         round_cutoff = torch.tensor([cutoffs[r.condition] for r in dev_rounds], dtype=torch.float64)
-        found = {c: {m: [] for m in MEASURES} for c in CONDITIONS}
+        found = []
         for seed in seeds:
             refused = (best[t][seed]["real"].to(torch.float64) > round_cutoff).tolist()
             english = [
                 None if no else inventories[t][index] for no, index in zip(refused, chosen[t][seed].tolist())
             ]
-            scored = item_scores(english, picks[seed], transfer_contexts, listener, vocabulary)
-            for condition, rows in rows_of.items():
-                for measure in MEASURES:
-                    found[condition][measure].append(scored[measure][rows])
-        scores = {
-            c: {m: float(torch.cat(found[c][m]).mean()) for m in MEASURES} for c in CONDITIONS
-        }
+            found.append(item_scores(english, picks[seed], transfer_contexts, listener, vocabulary))
+        scores = _mean_scores(found, rows_of)
         table.append(
             {
                 "threshold": t,
@@ -250,6 +297,9 @@ def calibrate(
                 "scores": scores,
             }
         )
+    direct_k = _choose_direct_k(
+        train_rounds, agents, vectors, picks, rows_of, transfer_contexts, listener, vocabulary, settings
+    )
     threshold, feasible = choose_threshold(table, decline_limit=settings.decline_limit)
     row = next(entry for entry in table if entry["threshold"] == threshold)
     return {
@@ -258,6 +308,7 @@ def calibrate(
         "cutoffs": row["cutoffs"],
         "feasible": feasible,
         "table": table,
+        "direct_k": direct_k,
     }
 
 

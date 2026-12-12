@@ -311,7 +311,7 @@ def test_human_beliefs_are_computed_once_per_round_and_context(monkeypatch):
     # one call per chunk of 256 rounds: not one per seed (3), vector kind (3: real, random, unrelated) or T (3)
     assert sorted(shape[0] for shape in translate_shapes) == [44, 256]
     assert all(modes)
-    assert {"threshold", "inventory", "cutoffs", "feasible", "table"} == set(result)
+    assert {"threshold", "inventory", "cutoffs", "feasible", "table", "direct_k"} == set(result)
 
 
 def test_every_round_has_its_contexts_generated_once(monkeypatch):
@@ -399,7 +399,7 @@ def calibrated(trained):
 
 def test_calibrate_result_has_the_specified_keys_and_is_plain_json(calibrated, trained):
     result, _ = calibrated
-    assert set(result) == {"threshold", "inventory", "cutoffs", "feasible", "table"}
+    assert set(result) == {"threshold", "inventory", "cutoffs", "feasible", "table", "direct_k"}
     assert set(result["cutoffs"]) == {"far", "split", "close"}
     assert [entry["threshold"] for entry in result["table"]] == list(SETTINGS.inventory_grid)
     assert result["threshold"] in SETTINGS.inventory_grid

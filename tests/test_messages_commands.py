@@ -556,7 +556,7 @@ def test_translator_json_has_a_record(translated, trained_root):
     assert len(agents.split(",")) == 3
     assert sha256_file(root / "listener-translator.pt") not in agents
     result = json.loads((root / "translator.json").read_text())
-    assert set(result) == {"threshold", "inventory", "cutoffs", "feasible", "table"}  # no direct_k before the next task
+    assert set(result) == {"threshold", "inventory", "cutoffs", "feasible", "table", "direct_k"}
     assert result["threshold"] in TINY.inventory_grid
     half_a = split_rounds(load_corpus(trained_root / "corpus.csv"), "train", half="A")
     assert result["inventory"] == build_inventory(half_a, result["threshold"])
