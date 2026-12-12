@@ -8,7 +8,7 @@ from neuralese import cli, pins, records
 from neuralese.fetch import FetchError
 from neuralese.messages import commands
 from neuralese.messages.contexts import ContextError
-from neuralese.messages.corpus import CorpusLayoutError, half_of, load_corpus
+from neuralese.messages.corpus import CorpusLayoutError, build_inventory, half_of, load_corpus, split_rounds
 from neuralese.provenance import code_version
 from neuralese.records import RecordError
 from neuralese.scoring.record import FinalExistsError
@@ -60,7 +60,15 @@ def test_train_listeners_writes_both_with_records(setup, capsys):
     assert set(gates["yardstick"]) == {"scoring", "translator"}
     assert gates["yardstick"]["scoring"]["passed"] is True
     assert gates["yardstick"]["scoring"]["rounds"] == gates["yardstick"]["translator"]["rounds"] > 0
-    assert set(gates["yardstick"]["scoring"]["inventory_coverage"]) == {"1", "2"}
+    corpus = load_corpus(commands.corpus_path())
+    development = split_rounds(corpus, "development")
+    half_a = split_rounds(corpus, "train", half="A")
+    for report in gates["yardstick"].values():  # both reports measure the same rounds against the half-A inventory
+        assert set(report["inventory_coverage"]) == {"1", "2"}
+        for threshold in (1, 2):
+            inventory = set(build_inventory(half_a, threshold))
+            expected = sum(r.description in inventory for r in development) / len(development)
+            assert report["inventory_coverage"][str(threshold)] == expected
     assert "yardstick passed" in capsys.readouterr().out
 
 
@@ -227,3 +235,46 @@ def test_gates_json_is_replaced_atomically(setup, monkeypatch):
     gates_writes = [entry for entry in replaced if entry[1] == "gates.json"]
     assert gates_writes and all(parent == setup / "messages" for parent, _ in gates_writes)
     assert not list((setup / "messages").glob(".*.tmp"))
+
+
+def test_a_failed_removal_of_stale_development_scores_stops_the_step(setup, monkeypatch):
+    assert train(setup) == 0
+    stale = setup / "messages" / "scores" / "development"
+    stale.mkdir(parents=True)
+    (stale / "x.json").write_text("{}")
+    trained = []
+    real = commands.train_listener
+
+    def spy(rounds, *, seed, settings):
+        trained.append(seed)
+        return real(rounds, seed=seed, settings=settings)
+
+    def refuse(path, *args, ignore_errors=False, **kwargs):
+        if ignore_errors:  # like the real rmtree, which swallows the failure it is told to ignore
+            return
+        raise PermissionError(f"cannot remove {path}")
+
+    monkeypatch.setattr(commands, "train_listener", spy)
+    monkeypatch.setattr(commands.shutil, "rmtree", refuse)
+    with pytest.raises(PermissionError):
+        train(setup)
+    assert trained == []  # nothing was retrained beside the stale scores
+    assert "yardstick" not in gates_of(setup)  # and no gate is left standing
+    assert (stale / "x.json").exists()
+
+
+def test_a_symlinked_development_scores_folder_is_not_ignored(setup):
+    assert train(setup) == 0
+    target = setup / "elsewhere"
+    target.mkdir()
+    (setup / "messages" / "scores").mkdir()
+    (setup / "messages" / "scores" / "development").symlink_to(target, target_is_directory=True)
+    with pytest.raises(OSError):
+        train(setup)
+    assert "yardstick" not in gates_of(setup)
+
+
+def test_a_run_without_development_scores_succeeds(setup):
+    assert not (setup / "messages" / "scores").exists()
+    assert train(setup) == 0
+    assert train(setup) == 0

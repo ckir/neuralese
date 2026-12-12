@@ -33,7 +33,7 @@ def yardstick_report(
     """How well `listener` picks the true target of `rounds` from their descriptions.
 
     `inventories` maps each threshold T of `settings.inventory_grid` to the set of descriptions the
-    translator could choose from at that T. `vocabulary` is the listener's own (kept for the caller's record).
+    translator could choose from at that T. `vocabulary` is accepted for the interface and unused.
     A group with no rounds reports None.
     """
     picks = _picks(listener, rounds)

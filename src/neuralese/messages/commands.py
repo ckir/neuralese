@@ -110,7 +110,9 @@ def _invalidate(root: Path, step: str) -> None:
     if step in ("listeners", "agents"):
         for name in ("translator.json", "translator.json.record.json"):
             (root / name).unlink(missing_ok=True)
-    shutil.rmtree(root / "scores" / "development", ignore_errors=True)
+    development = root / "scores" / "development"
+    if development.exists() or development.is_symlink():
+        shutil.rmtree(development)  # a real failure (permissions, a symlink) must stop the step, not leave stale scores
 
 
 def _train_listeners(root: Path) -> int:
