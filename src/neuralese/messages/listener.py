@@ -115,6 +115,7 @@ def save_listener(path: Path, listener: HumanListener, vocabulary: Vocabulary, r
     partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         torch.save({"state": listener.state_dict(), "words": list(vocabulary.words)}, partial)
+        path.with_name(path.name + ".record.json").unlink(missing_ok=True)
         os.replace(partial, path)
     finally:
         partial.unlink(missing_ok=True)

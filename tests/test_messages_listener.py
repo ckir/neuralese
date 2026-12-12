@@ -166,6 +166,22 @@ def test_save_and_load_round_trip(tmp_path, trained, synthetic):
     assert torch.equal(before, after)
 
 
+def test_a_killed_save_leaves_no_stale_record(tmp_path, monkeypatch, trained):
+    listener, vocabulary = trained
+    path = tmp_path / "listener.pt"
+    save_listener(path, listener, vocabulary, dataclasses.replace(make_record(), code_version="OLD"))
+
+    def killed(artifact, record):
+        raise RuntimeError("killed")
+
+    monkeypatch.setattr(records, "write_record", killed)
+    with pytest.raises(RuntimeError, match="killed"):
+        save_listener(path, listener, vocabulary, make_record())
+    assert not (tmp_path / "listener.pt.record.json").exists()
+    with pytest.raises(records.RecordError, match="has no stored record"):
+        load_listener(path, make_record(), settings=tiny_settings(), remedy="run it")
+
+
 def test_save_is_atomic(tmp_path, monkeypatch, trained):
     listener, vocabulary = trained
     path = tmp_path / "listener.pt"

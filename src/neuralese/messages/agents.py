@@ -131,6 +131,7 @@ def save_agents(path: Path, speaker: Speaker, listener: AgentListener, record: r
     partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         torch.save({"speaker": speaker.state_dict(), "listener": listener.state_dict()}, partial)
+        path.with_name(path.name + ".record.json").unlink(missing_ok=True)
         os.replace(partial, path)
     finally:
         partial.unlink(missing_ok=True)

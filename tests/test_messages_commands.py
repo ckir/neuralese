@@ -135,6 +135,28 @@ def test_a_killed_step_leaves_no_passed_gate(setup, monkeypatch, capsys):
     assert train(setup, "translator") == 3
 
 
+@pytest.mark.parametrize("text", ["{", "[]"])
+def test_a_corrupt_gates_file_is_a_known_error(setup, capsys, text):
+    root = setup / "messages"
+    root.mkdir(parents=True)
+    (root / "gates.json").write_text(text)
+    assert train(setup, "agents") == 3
+    captured = capsys.readouterr()
+    assert "unreadable" in captured.err and "--step listeners" in captured.err
+    assert len(captured.err.splitlines()) == 1
+    assert "Traceback" not in captured.err
+    with pytest.raises(RecordError, match="unreadable"):
+        commands._refusal(root, "agents")
+
+
+def test_train_listeners_recovers_from_a_corrupt_gates_file(setup):
+    root = setup / "messages"
+    root.mkdir(parents=True)
+    (root / "gates.json").write_text("{")
+    commands._invalidate(root, "listeners")
+    assert not (root / "gates.json").exists()
+
+
 @pytest.mark.parametrize(
     "error",
     [FetchError("download failed"), CorpusLayoutError("column x: bad"), RecordError("part is missing. Run: y"),

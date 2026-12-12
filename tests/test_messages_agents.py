@@ -1,3 +1,5 @@
+import dataclasses
+
 import pytest
 import torch
 
@@ -184,6 +186,22 @@ def test_save_and_load_agents_round_trip(tmp_path, synthetic):
         message = speaker(colours, target)
         assert torch.equal(listener(message, colours), loaded_listener(message, colours))
     assert not loaded_speaker.training and not loaded_listener.training
+
+
+def test_a_killed_save_leaves_no_stale_record(tmp_path, monkeypatch):
+    speaker, listener = untrained()
+    path = tmp_path / "agents-seed0.pt"
+    save_agents(path, speaker, listener, dataclasses.replace(make_record(), code_version="OLD"))
+
+    def killed(artifact, record):
+        raise RuntimeError("killed")
+
+    monkeypatch.setattr(records, "write_record", killed)
+    with pytest.raises(RuntimeError, match="killed"):
+        save_agents(path, speaker, listener, make_record())
+    assert not (tmp_path / "agents-seed0.pt.record.json").exists()
+    with pytest.raises(records.RecordError, match="has no stored record"):
+        load_agents(path, make_record(), settings=SETTINGS, remedy="x")
 
 
 def test_load_agents_with_wrong_seed_names_the_field(tmp_path):

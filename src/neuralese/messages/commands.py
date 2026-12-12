@@ -121,7 +121,15 @@ def _boundary(handler):
 
 def _gates(root: Path) -> dict:
     path = root / "gates.json"
-    return json.loads(path.read_text()) if path.exists() else {}
+    if not path.exists():
+        return {}
+    try:
+        found = json.loads(path.read_text())
+    except (ValueError, UnicodeDecodeError) as error:
+        raise RecordError(f"{path} is unreadable ({error}). Delete it and run: {TRAIN_COMMAND} --step listeners, then --step agents") from error
+    if not isinstance(found, dict):
+        raise RecordError(f"{path} is unreadable (expected a JSON object, found {type(found).__name__}). Delete it and run: {TRAIN_COMMAND} --step listeners, then --step agents")
+    return found
 
 
 def _write_gates(root: Path, data: dict) -> None:
@@ -158,7 +166,11 @@ def _refusal(root: Path, step: str) -> str | None:
 def _invalidate(root: Path, step: str) -> None:
     """Before `step` writes anything: drop its own gate (a killed run leaves no passed gate over
     half-written parts), then the parts downstream of it. scores/final is never touched."""
-    found = _gates(root)
+    try:
+        found = _gates(root)
+    except RecordError:
+        (root / "gates.json").unlink()  # unreadable means no gate has passed: downstream steps will require theirs again
+        found = {}
     if OWN_GATE[step] in found:
         del found[OWN_GATE[step]]
         _write_gates(root, found)
