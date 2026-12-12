@@ -119,7 +119,7 @@ def make_verdict(
     for condition in CONDITIONS:
         if declined_share[condition] > decline_limit:
             failures.append(
-                f"declines {declined_share[condition]:.0%} of real messages on {condition} (limit {decline_limit:.0%})"
+                f"declines {declined_share[condition]:.1%} of real messages on {condition} (limit {decline_limit:.1%})"
             )
     averages = [by_what.get(f"messages/transfer/{measure}/all") for measure in MEASURES]
     if any(not record.verdict for record in deciding) and any(record is not None and record.verdict for record in averages):

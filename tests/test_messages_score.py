@@ -477,10 +477,12 @@ def test_verdict_fails_on_decline_share_in_any_condition():
     assert verdict_of(records, {"far": 0.5, "split": 0.5, "close": 0.5}).passed is True  # at the limit is within it
     verdict = verdict_of(records, {"far": 0.6, "split": 0.2, "close": 0.3})
     assert verdict.passed is False
-    assert verdict.failures == ("declines 60% of real messages on far (limit 50%)",)
+    assert verdict.failures == ("declines 60.0% of real messages on far (limit 50.0%)",)
     assert all(verdict.deciding_passed.values())  # the four records themselves passed
     verdict = verdict_of(records, {"far": 0.1, "split": 0.2, "close": 0.61})
-    assert verdict.failures == ("declines 61% of real messages on close (limit 50%)",)
+    assert verdict.failures == ("declines 61.0% of real messages on close (limit 50.0%)",)
+    verdict = verdict_of(records, {"far": 0.504, "split": 0.2, "close": 0.3})
+    assert verdict.failures == ("declines 50.4% of real messages on far (limit 50.0%)",)  # not "50% (limit 50%)"
     with pytest.raises(ValueError, match="exactly"):
         verdict_of(records, {"far": 0.1, "split": 0.2})
 

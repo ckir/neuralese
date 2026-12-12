@@ -32,6 +32,15 @@ from neuralese.scoring.record import FinalExistsError, to_json
 KNOWN_ERRORS = (RecordError, FinalExistsError, FetchError, CorpusLayoutError, ContextError)
 STEP_ORDER = ("listeners", "agents", "translator")
 TRAIN_COMMAND = "neuralese messages train"
+SCORE_COMMAND = "neuralese messages score"
+# What `_render_score` reads from each verdict cell: (key, whether it is a number rather than a string).
+CELL_FIELDS = (
+    ("translator", True),
+    ("best_baseline", False),
+    ("best_baseline_value", True),
+    ("best_control", False),
+    ("best_control_value", True),
+)
 # What each step needs to have passed before it may run.
 REQUIRES = {"listeners": (), "agents": ("yardstick",), "translator": ("yardstick", "agents"), "score": ("yardstick", "agents")}
 OWN_GATE = {"listeners": "yardstick", "agents": "agents", "translator": None}  # the translator has no gate
@@ -459,6 +468,26 @@ def _parse_vector(text: str, *, settings: Settings) -> torch.Tensor:
     return vector
 
 
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _check_verdict_types(cells: object, passed: object) -> None:
+    """ValueError unless `passed` is a bool and `cells` holds, per record, what `_render_score` prints."""
+    if type(passed) is not bool:
+        raise ValueError(f"passed is not true or false: {passed!r}")
+    if not isinstance(cells, dict):
+        raise ValueError("cells is not a JSON object")
+    for what, cell in cells.items():
+        if not isinstance(cell, dict):
+            raise ValueError(f"cells[{what!r}] is not a JSON object")
+        for name, numeric in CELL_FIELDS:
+            if name not in cell:
+                raise ValueError(f"cells[{what!r}] has no {name}")
+            if not (_is_number(cell[name]) if numeric else isinstance(cell[name], str)):
+                raise ValueError(f"cells[{what!r}][{name!r}] has the wrong type: {cell[name]!r}")
+
+
 def _stored_score(root: Path, translator_sha256: str) -> tuple[dict | None, bool]:
     """(the verdict to show with its `split` label, whether a file was present but for another translator).
 
@@ -469,11 +498,16 @@ def _stored_score(root: Path, translator_sha256: str) -> tuple[dict | None, bool
         path = root / "scores" / folder / "verdict.json"
         if not path.is_file():
             continue
+        if folder == "development":
+            remedy = f"Run: {SCORE_COMMAND}"
+        else:
+            remedy = f"restore or remove {path} by hand; the final score is written once"
         try:
             verdict = json.loads(path.read_text())
             found, cells, passed = verdict["translator_sha256"], verdict["cells"], verdict["passed"]
+            _check_verdict_types(cells, passed)
         except (ValueError, KeyError, TypeError, UnicodeDecodeError) as error:
-            raise RecordError(f"{path} is unreadable ({type(error).__name__}: {error}). Run: {TRAIN_COMMAND} --step translator") from error
+            raise RecordError(f"{path} is unreadable ({type(error).__name__}: {error}). {remedy}") from error
         if found == translator_sha256:
             return {"split": label, "passed": bool(passed), "cells": cells}, stale
         stale = True

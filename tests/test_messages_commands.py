@@ -1245,6 +1245,68 @@ def test_translate_with_an_unreadable_score_is_a_known_error(scorable, capsys):
     assert code == 3 and out == "" and "verdict.json" in err and err.count("\n") == 1
 
 
+def stored_verdict(artifacts: Path, folder: str, **changes) -> Path:
+    """A well-formed verdict.json for the current translator in `scores/<folder>`, with `changes` applied."""
+    root = artifacts / "messages"
+    cell = {"translator": 0.5, "best_baseline": "direct", "best_baseline_value": 0.4, "best_control": "unrelated", "best_control_value": 0.1}
+    verdict = {
+        "translator_sha256": sha256_file(root / "translator.json"),
+        "passed": True,
+        "cells": {"messages/transfer/agree/far": cell},
+        **changes,
+    }
+    path = root / "scores" / folder / "verdict.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(verdict))
+    return path
+
+
+def test_translate_with_an_unreadable_verdict_names_the_command_for_the_folder(scorable, capsys):
+    path = stored_verdict(scorable, "development", passed="false")
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert code == 3 and err.count("\n") == 1 and f"{path} is unreadable" in err
+    assert err.strip().endswith("Run: neuralese messages score")
+    path.unlink()
+    path.parent.rmdir()
+    path = stored_verdict(scorable, "final", passed="false")
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert code == 3 and err.count("\n") == 1 and f"{path} is unreadable" in err
+    assert err.strip().endswith(f"restore or remove {path} by hand; the final score is written once")
+    assert "train" not in err
+
+
+@pytest.mark.parametrize("folder", ["development", "final"])
+def test_translate_with_a_cell_missing_best_control_is_a_known_error(scorable, capsys, folder):
+    cell = {"translator": 0.5, "best_baseline": "direct", "best_baseline_value": 0.4, "best_control_value": 0.1}
+    path = stored_verdict(scorable, folder, cells={"messages/transfer/agree/far": cell})
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert code == 3 and out == "" and err.count("\n") == 1 and "Traceback" not in err
+    assert f"{path} is unreadable" in err and "best_control" in err
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"passed": 1},
+        {"cells": []},
+        {"cells": {"messages/transfer/agree/far": []}},
+        {"cells": {"messages/transfer/agree/far": {"translator": "0.5", "best_baseline": "d", "best_baseline_value": 0.4, "best_control": "u", "best_control_value": 0.1}}},
+        {"cells": {"messages/transfer/agree/far": {"translator": 0.5, "best_baseline": 3, "best_baseline_value": 0.4, "best_control": "u", "best_control_value": 0.1}}},
+    ],
+)
+def test_translate_with_a_mistyped_verdict_is_a_known_error(scorable, capsys, changes):
+    stored_verdict(scorable, "development", **changes)
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert code == 3 and out == "" and err.count("\n") == 1 and "is unreadable" in err
+
+
+def test_translate_shows_a_well_formed_stored_verdict(scorable, capsys):
+    stored_verdict(scorable, "development")
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert (code, err) == (0, "") and "score (development): PASS" in out
+    assert "transfer agree on far: translator 0.500, best baseline direct 0.400, best control unrelated 0.100" in out
+
+
 def test_translate_before_training_names_the_command(tmp_path, capsys):
     code, out, err = run_translate(tmp_path / "artifacts", capsys, *with_round(FAR))
     assert code == 3 and out == ""
