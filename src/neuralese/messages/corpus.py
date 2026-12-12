@@ -163,6 +163,8 @@ def build_inventory(rounds: list[Round], threshold: int) -> list[str]:
 
 def split_rounds(corpus: Corpus, split: str, *, half: str | None = None) -> list[Round]:
     """The rounds of the games in `split`; with `half`, only training games of that half."""
+    if half not in (None, "A", "B"):
+        raise ValueError(f"half must be 'A' or 'B', not {half!r}")
     if half is not None and split != "train":
         raise ValueError(f"half is only allowed for the train split, not {split!r}")
     return [

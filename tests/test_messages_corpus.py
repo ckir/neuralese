@@ -238,6 +238,13 @@ def test_half_of_is_a_fixed_hash():
     assert {half_of(f"g{i}") for i in range(20)} == {"A", "B"}
 
 
+def test_split_rounds_rejects_an_unknown_half(tmp_path):
+    corpus = load_corpus(write_corpus(tmp_path / "corpus.csv", games_per_part=3))
+    for half in ("C", "a", ""):
+        with pytest.raises(ValueError, match=f"half must be 'A' or 'B', not {half!r}"):
+            split_rounds(corpus, "train", half=half)
+
+
 def test_split_rounds_half_only_for_train(tmp_path):
     corpus = load_corpus(write_corpus(tmp_path / "corpus.csv", games_per_part=3))
     with pytest.raises(ValueError):

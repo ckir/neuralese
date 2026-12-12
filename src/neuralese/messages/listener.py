@@ -4,6 +4,7 @@ import os
 import uuid
 from collections import Counter
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 import torch
@@ -29,10 +30,14 @@ class Vocabulary:
         kept = sorted((word for word, count in counts.items() if count >= min_count), key=lambda w: (-counts[w], w))
         return cls(tuple(kept))
 
+    @cached_property
+    def _index(self) -> dict[str, int]:
+        """Each word's index (padding is 0, unknown 1), built once; the cache is not a field, so equality is unchanged."""
+        return {word: position + 2 for position, word in enumerate(self.words)}
+
     def encode(self, description: str, max_words: int) -> list[int]:
         """Indices of the first `max_words` words: 0 is padding, 1 unknown, word i is i + 2. Never empty."""
-        index = {word: position + 2 for position, word in enumerate(self.words)}
-        ids = [index.get(word, UNKNOWN) for word in description.split()[:max_words]]
+        ids = [self._index.get(word, UNKNOWN) for word in description.split()[:max_words]]
         return ids if any(i != UNKNOWN for i in ids) else [UNKNOWN]
 
 

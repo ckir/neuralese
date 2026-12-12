@@ -70,6 +70,14 @@ def test_vocabulary_unknown_and_truncation():
     assert v.encode(" ".join(["red"] * 30), 20) == [2] * 20
 
 
+def test_vocabulary_builds_its_word_index_once_and_stays_equal_and_hashable():
+    v = Vocabulary(("red", "blue"))
+    assert v.encode("blue red zzz", 20) == [3, 2, 1]
+    index = v._index
+    assert v.encode("red", 20) == [2] and v._index is index
+    assert v == Vocabulary(("red", "blue")) and hash(v) == hash(Vocabulary(("red", "blue")))
+
+
 def test_vocabulary_orders_by_count_then_word():
     v = Vocabulary.build(["pink blue blue", "red red", "green"], min_count=1)
     assert v.words == ("blue", "red", "green", "pink")
