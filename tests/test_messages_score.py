@@ -1,0 +1,593 @@
+import errno
+import functools
+import json
+import os
+from dataclasses import asdict
+
+import pytest
+import torch
+
+from neuralese import pins
+from neuralese.messages import score
+from neuralese.messages.agents import train_agents
+from neuralese.messages.contexts import Context, shuffled
+from neuralese.messages.corpus import half_of, load_corpus, split_rounds
+from neuralese.messages.items import agent_picks, speaker_messages
+from neuralese.messages.listener import train_listener
+from neuralese.messages.score import (
+    DECIDING,
+    DECIDING_RECORDS,
+    MessagesVerdict,
+    make_verdict,
+    render_verdict,
+    score_split,
+    write_development,
+    write_final_set,
+)
+from neuralese.messages.translate import calibrate
+from neuralese.provenance import sha256_file
+from neuralese.scoring.compare import compare
+from neuralese.scoring.controls import random_direction_like
+from neuralese.scoring.record import FinalExistsError, make_record, render
+from neuralese.scoring.splits import split_of
+from tests.messages_corpus import tiny_settings, write_corpus
+
+SETTINGS = tiny_settings()
+CONDITIONS = ("far", "split", "close")
+MODEL = {"agents": [{"seed": 0}], "translator_listener": {}, "scoring_listener": {}, "translator": {}}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def cached_contexts():
+    """Generating a round's contexts is the slow part of a scoring run; the same round gives the same contexts, so keep them."""
+    real, kept = score.round_contexts, {}
+
+    def cached(round_, kind, *, settings):
+        key = (round_.game, round_.number, kind, settings)
+        if key not in kept:
+            kept[key] = real(round_, kind, settings=settings)
+        return kept[key]
+
+    patch = pytest.MonkeyPatch()
+    patch.setattr(score, "round_contexts", cached)
+    yield
+    patch.undo()
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """A bootstrap of 50 resamples instead of 2000, for the tests that are not about the noise figures."""
+    monkeypatch.setattr(score, "compare", lambda *args, **kwargs: compare(*args, resamples=50, **kwargs))
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    """Listeners (translator's: half A seed 10; scoring: half B seed 20), three agent seeds and a calibration, made once."""
+    path = write_corpus(tmp_path_factory.mktemp("score") / "corpus.csv", games_per_part=4)
+    corpus = load_corpus(path)
+    training = split_rounds(corpus, "train")
+    half_a = split_rounds(corpus, "train", half="A")
+    half_b = split_rounds(corpus, "train", half="B")
+    development = split_rounds(corpus, "development")
+    translators, translator_vocabulary = train_listener(half_a, seed=10, settings=SETTINGS)
+    scoring, scoring_vocabulary = train_listener(half_b, seed=20, settings=SETTINGS)
+    agents = {seed: train_agents(training, seed=seed, settings=SETTINGS) for seed in (0, 1, 2)}
+    translator = calibrate(development, agents, translators, translator_vocabulary, half_a, training, settings=SETTINGS)
+    return {
+        "path": path,
+        "corpus": corpus,
+        "training": training,
+        "development": development,
+        "test": split_rounds(corpus, "test"),
+        "agents": agents,
+        "translator_listener": translators,
+        "translator_vocabulary": translator_vocabulary,
+        "scoring_listener": scoring,
+        "scoring_vocabulary": scoring_vocabulary,
+        "translator": translator,
+    }
+
+
+def run(world, split="development", *, translator=None, scoring=None):
+    """score_split with the world's parts; `scoring` = (listener, vocabulary) replaces the scoring listener."""
+    listener, vocabulary = scoring or (world["scoring_listener"], world["scoring_vocabulary"])
+    return score_split(
+        split,
+        world["corpus"],
+        world["agents"],
+        world["translator_listener"],
+        world["translator_vocabulary"],
+        listener,
+        vocabulary,
+        translator or world["translator"],
+        "f" * 64,
+        MODEL,
+        settings=SETTINGS,
+    )
+
+
+@pytest.fixture(scope="module")
+def scored(world):
+    return run(world)
+
+
+def by_what(records):
+    return {record.what: record for record in records}
+
+
+# --- hand-made records for the verdict --------------------------------------------------------------------
+
+
+def stub_record(what: str, passes: bool, *, split="development", value=0.9137):
+    """A record whose every non-reference comparison passes (margin 0.8, no noise) or fails (margin 0)."""
+    n = 6
+    mine = [[value] * n] * 3
+    other = [[value - 0.8 if passes else value] * n] * 3
+    comparisons = [
+        compare(
+            name,
+            kind,
+            [value] * n,
+            other[0],
+            per_seed_scores=[mine[i][0] - other[i][0] for i in range(3)],
+        )
+        for name, kind in score.COMPARISONS
+    ]
+    return make_record(
+        what=what,
+        split=split,
+        n_items=n,
+        translator=value,
+        comparisons=comparisons,
+        deciding=DECIDING,
+        parts={"declined_share": 0.1},
+        model=MODEL,
+        data_sha256=pins.CORPUS_SHA256,
+        number_format="float32",
+        seeds=(0, 1, 2),
+    )
+
+
+def stub_records(failing=(), *, split="development", value=0.9137):
+    """The 16 records; the ones whose names are in `failing` fail every comparison, the others pass them all."""
+    return list(_stub_records(frozenset(failing), split, value))
+
+
+@functools.cache
+def _stub_records(failing, split, value):
+    return tuple(
+        stub_record(
+            f"messages/{place}/{measure}/{condition}",
+            f"messages/{place}/{measure}/{condition}" not in failing,
+            split=split,
+            value=value,
+        )
+        for place in ("in_round", "transfer")
+        for measure in ("agree", "target")
+        for condition in (*CONDITIONS, "all")
+    )
+
+
+SHARES = {"far": 0.1, "split": 0.2, "close": 0.3}
+
+
+def verdict_of(records, shares=SHARES):
+    return make_verdict(records, split="development", translator_sha256="a" * 64, declined_share=shares, decline_limit=0.5)
+
+
+# --- the item rules through score_split ---------------------------------------------------------------------
+
+
+def test_declined_vector_scores_zero_on_every_measure(world, quick):
+    nothing = {**world["translator"], "cutoffs": {c: -1.0 for c in CONDITIONS}}  # a divergence is never below -1
+    records, verdict = run(world, translator=nothing)
+    assert len(records) == 16
+    for record in records:
+        comparisons = {c.name: c for c in record.comparisons}
+        assert record.translator == 0.0
+        assert comparisons["random_direction"].other == 0.0 and comparisons["unrelated"].other == 0.0
+        assert comparisons["direct"].other > 0.0  # the baselines are not declined
+        assert record.parts["declined_share"] == 1.0
+        assert record.parts["random_direction_accepted"] == record.parts["unrelated_accepted"] == 0.0
+        assert all(record.parts[f"seed_{s}"] == 0.0 for s in (0, 1, 2))
+        assert record.verdict is False
+    assert verdict.declined_share == {"far": 1.0, "split": 1.0, "close": 1.0}
+    assert verdict.passed is False
+    everything = {**world["translator"], "cutoffs": {c: float("inf") for c in CONDITIONS}}
+    records, _ = run(world, translator=everything)
+    for record in records:
+        assert record.parts["declined_share"] == 0.0
+        assert record.parts["random_direction_accepted"] == record.parts["unrelated_accepted"] == 1.0
+
+
+def stub_matching(monkeypatch):
+    """Every vector of every kind matches inventory[0] exactly: the English is the same for real and controls."""
+    real = score.match_chunks
+
+    def fake(listener, text, agents, vectors, colours, sizes, *, floor):
+        best, chosen = real(listener, text, agents, vectors, colours, sizes, floor=floor)
+        for key in best:
+            for seed in best[key]:
+                for kind in best[key][seed]:
+                    best[key][seed][kind].zero_()
+                    chosen[key][seed][kind].zero_()
+        return best, chosen
+
+    monkeypatch.setattr(score, "match_chunks", fake)
+
+
+def test_control_agree_uses_the_real_message_pick(world, monkeypatch, quick):
+    stub_matching(monkeypatch)
+    calls = []
+    real_scores = score.item_scores
+
+    def spy(english, agent_pick, contexts, listener, vocabulary):
+        calls.append((english, agent_pick.clone()))
+        assert listener is world["scoring_listener"]
+        return real_scores(english, agent_pick, contexts, listener, vocabulary)
+
+    monkeypatch.setattr(score, "item_scores", spy)
+    records, _ = run(world)
+    development = world["development"]
+    in_round = [[shuffled(Context(r.colours, r.target), f"listener:{r.game}:{r.number}")] for r in development]
+    transfer = [score.round_contexts(r, "transfer", settings=SETTINGS) for r in development]
+    expected = {
+        place: [
+            agent_picks(world["agents"][s][1], speaker_messages(world["agents"][s][0], development), contexts)
+            for s in (0, 1, 2)
+        ]
+        for place, contexts in (("transfer", transfer), ("in_round", in_round))
+    }
+    # the same English for the real message and both controls: every comparison with a control is a tie
+    for record in records:
+        comparisons = {c.name: c for c in record.comparisons}
+        for name in ("random_direction", "unrelated"):
+            assert comparisons[name].other == comparisons[name].translator
+            assert comparisons[name].margin == 0.0 and comparisons[name].passed is False
+    # and every pick handed to the scoring came from some seed's real message (in round: one context; transfer: several)
+    shapes = {tuple(pick.shape) for _, pick in calls}
+    assert shapes == {(len(development), 1), (len(development), SETTINGS.transfer_contexts)}
+    real_picks = {tuple(pick.flatten().tolist()) for picks in expected.values() for pick in picks}
+    assert {tuple(pick.flatten().tolist()) for _, pick in calls} <= real_picks
+    # the test could fail: a control vector's own pick differs from the real message's somewhere
+    speaker, listener = world["agents"][0]
+    messages = speaker_messages(speaker, development)
+    control = random_direction_like(messages, generator=torch.Generator().manual_seed(1))
+    contexts = [[Context(r.colours, r.target)] for r in development]
+    assert not torch.equal(agent_picks(listener, control, contexts), agent_picks(listener, messages, contexts))
+
+
+def test_item_is_mean_over_contexts_and_seeds(world, monkeypatch, quick):
+    stub_matching(monkeypatch)  # every English is inventory[0]: the figures can be recomputed by hand
+    records, _ = run(world)
+    development = world["development"]
+    english = world["translator"]["inventory"][0]
+    scoring = world["scoring_listener"]
+    totals = {"in_round": {"agree": [], "target": []}, "transfer": {"agree": [], "target": []}}
+    for r in development:
+        places = {
+            "in_round": [shuffled(Context(r.colours, r.target), f"listener:{r.game}:{r.number}")],
+            "transfer": score.round_contexts(r, "transfer", settings=SETTINGS),
+        }
+        for place, contexts in places.items():
+            per_seed = {"agree": [], "target": []}
+            for seed in (0, 1, 2):
+                speaker, agent = world["agents"][seed]
+                heard = shuffled(Context(r.colours, r.target), f"speaker:{r.game}:{r.number}")
+                with torch.inference_mode():
+                    message = speaker(torch.tensor([heard.colours]), torch.tensor([heard.target]))
+                    agree, target = [], []
+                    for context in contexts:
+                        colours = torch.tensor([context.colours])
+                        theirs = int(agent(message, colours).argmax())
+                        ours = int(scoring([english], colours).argmax())
+                        agree.append(float(ours == theirs))
+                        target.append(float(ours == context.target))
+                per_seed["agree"].append(sum(agree) / len(agree))
+                per_seed["target"].append(sum(target) / len(target))
+            for measure in ("agree", "target"):
+                totals[place][measure].append(sum(per_seed[measure]) / 3)
+    records = by_what(records)
+    for place in totals:
+        for measure, values in totals[place].items():
+            record = records[f"messages/{place}/{measure}/all"]
+            assert record.n_items == len(development)  # one item per round: not rounds x contexts, not rounds x seeds
+            assert record.translator == pytest.approx(sum(values) / len(values), abs=1e-9)
+    for condition in CONDITIONS:
+        count = sum(r.condition == condition for r in development)
+        assert records[f"messages/transfer/agree/{condition}"].n_items == count
+
+
+def test_per_seed_scores_are_margins():
+    translator = torch.tensor([[0.8] * 4, [0.7] * 4, [0.9] * 4], dtype=torch.float64)
+    other = torch.tensor([[0.5] * 4, [0.5] * 4, [0.6] * 4], dtype=torch.float64)
+    comparison = score._comparison("direct", "baseline", translator, other)
+    # margins per seed are (0.3, 0.2, 0.3): the figure is their spread 0.1, not the spread 0.2 of the translator's own seeds
+    assert comparison.seed_figure == pytest.approx(0.1)
+    assert comparison.translator == pytest.approx(0.8) and comparison.other == pytest.approx(0.5333333333)
+    assert comparison.margin == pytest.approx(0.2666666667)
+    assert comparison.rule == "beats" and comparison.kind == "baseline" and comparison.passed is True
+
+
+def test_sixteen_records_and_four_deciding(world, scored):
+    records, verdict = scored
+    assert [r.what for r in records] == [
+        f"messages/{place}/{measure}/{condition}"
+        for place in ("in_round", "transfer")
+        for measure in ("agree", "target")
+        for condition in ("far", "split", "close", "all")
+    ]
+    development = world["development"]
+    for record in records:
+        condition = record.what.split("/")[-1]
+        assert record.n_items == (len(development) if condition == "all" else sum(r.condition == condition for r in development))
+        assert [(c.name, c.kind, c.rule) for c in record.comparisons] == [
+            ("random", "baseline", "beats"),
+            ("direct", "baseline", "beats"),
+            ("no_message", "baseline", "beats"),
+            ("random_direction", "control", "beats"),
+            ("unrelated", "control", "beats"),
+            ("human", "reference", "beats"),
+        ]
+        assert record.deciding == (
+            "messages/transfer/agree/split, messages/transfer/agree/close, "
+            "messages/transfer/target/split, messages/transfer/target/close"
+        )
+        assert set(record.parts) == {
+            "declined_share", "random_direction_accepted", "unrelated_accepted", "agent_in_round_success",
+            "agent_transfer_target", "inventory_coverage", "seed_0", "seed_1", "seed_2",
+        }
+        assert all(type(v) is float and 0.0 <= v <= 1.0 for v in record.parts.values())
+        assert record.split == "development" and record.seeds == (0, 1, 2)
+        assert record.data_sha256 == pins.CORPUS_SHA256 and record.number_format == "float32"
+        assert record.model == MODEL
+        assert next(c for c in record.comparisons if c.name == "no_message").other == pytest.approx(1 / 3)
+        assert all(len(record.parts) == 9 for _ in [0])
+    assert verdict.deciding == DECIDING_RECORDS == (
+        "messages/transfer/agree/split", "messages/transfer/agree/close",
+        "messages/transfer/target/split", "messages/transfer/target/close",
+    )
+    assert set(verdict.deciding_passed) == set(verdict.cells) == set(verdict.deciding)
+    assert set(verdict.declined_share) == {"far", "split", "close"}
+    assert verdict.split == "development" and verdict.translator_sha256 == "f" * 64
+    assert verdict.decline_limit == SETTINGS.decline_limit
+    by = by_what(records)
+    for what, cell in verdict.cells.items():
+        record = by[what]
+        assert set(cell) == {"translator", "best_baseline", "best_baseline_value", "best_control", "best_control_value"}
+        assert cell["translator"] == record.translator
+        baselines = [c for c in record.comparisons if c.kind == "baseline"]
+        controls = [c for c in record.comparisons if c.kind == "control"]
+        assert cell["best_baseline_value"] == max(c.other for c in baselines)
+        assert cell["best_baseline"] == next(c.name for c in baselines if c.other == cell["best_baseline_value"])
+        assert cell["best_control_value"] == max(c.other for c in controls)
+        assert verdict.deciding_passed[what] is record.verdict
+    # the per-condition parts agree with the verdict's shares
+    for condition in CONDITIONS:
+        assert by[f"messages/transfer/agree/{condition}"].parts["declined_share"] == verdict.declined_share[condition]
+    assert json.loads(json.dumps(asdict(verdict)))["deciding"] == list(DECIDING_RECORDS)
+
+
+def test_declined_shares_equal_the_calibration_table_exactly(world):
+    """The oracle: with the translator's own listener as the scoring listener, scoring declines exactly what calibrate declined."""
+    translator = world["translator"]
+    own = (world["translator_listener"], world["translator_vocabulary"])
+    records, verdict = run(world, scoring=own)
+    row = next(entry for entry in translator["table"] if entry["threshold"] == translator["threshold"])
+    by = by_what(records)
+    for condition in CONDITIONS:
+        assert by[f"messages/transfer/agree/{condition}"].parts["declined_share"] == row["declined"][condition]  # ==, not approx
+        assert verdict.declined_share[condition] == row["declined"][condition]
+        assert by[f"messages/transfer/agree/{condition}"].parts["random_direction_accepted"] == row["accepted"]["random_direction"][condition]
+        assert by[f"messages/transfer/agree/{condition}"].parts["unrelated_accepted"] == row["accepted"]["unrelated"][condition]
+        # and its translator scores are the table's scores for the same listener
+        assert by[f"messages/transfer/agree/{condition}"].translator == pytest.approx(row["scores"][condition]["agree"], abs=1e-9)
+        assert by[f"messages/transfer/target/{condition}"].translator == pytest.approx(row["scores"][condition]["target"], abs=1e-9)
+
+
+def test_score_builds_the_direct_pool_from_both_halves(world, monkeypatch, quick):
+    calls = []
+    real = score.direct_pool
+
+    def spy(rounds, speaker):
+        calls.append((list(rounds), speaker))
+        return real(rounds, speaker)
+
+    monkeypatch.setattr(score, "direct_pool", spy)
+    for split in ("development", "test"):
+        calls.clear()
+        run(world, split)
+        assert len(calls) == 3  # one pool per seed
+        assert {id(speaker) for _, speaker in calls} == {id(world["agents"][s][0]) for s in world["agents"]}
+        for rounds, _ in calls:
+            assert rounds == world["training"]
+            assert {split_of(r.game) for r in rounds} == {"train"}
+            assert {half_of(r.game) for r in rounds} == {"A", "B"}  # both halves
+        scored_games = {r.game for r in world[split]}
+        assert scored_games.isdisjoint({r.game for rounds, _ in calls for r in rounds})
+
+
+def test_score_uses_the_stored_k_and_the_stored_inventory(world, monkeypatch, quick):
+    seen = []
+    real = score.direct
+
+    def spy(pool, queries, k):
+        seen.append(k)
+        return real(pool, queries, k)
+
+    monkeypatch.setattr(score, "direct", spy)
+    run(world, translator={**world["translator"], "direct_k": 3})
+    assert seen == [3, 3, 3]
+    with pytest.raises(ValueError, match="prefix"):
+        run(world, translator={**world["translator"], "inventory": ["zzz-not-in-it"]})
+    with pytest.raises(ValueError, match="split"):
+        run(world, "train")
+
+
+def test_the_test_split_is_scored_with_the_test_rounds(world, quick):
+    records, verdict = run(world, "test")
+    assert {r.split for r in records} == {"test"} and verdict.split == "test"
+    assert by_what(records)["messages/transfer/agree/all"].n_items == len(world["test"])
+
+
+# --- the verdict -------------------------------------------------------------------------------------------
+
+
+def test_verdict_needs_split_and_close_each():
+    # split and close pass, far fails: the far records do not decide
+    failing = {f"messages/{p}/{m}/far" for p in ("in_round", "transfer") for m in ("agree", "target")}
+    verdict = verdict_of(stub_records(failing))
+    assert verdict.passed is True and verdict.failures == ()
+    assert all(verdict.deciding_passed.values()) and len(verdict.deciding_passed) == 4
+    # close fails on one measure while every `all` record passes: FAIL, and the average is named as not counting
+    failing = {"messages/transfer/agree/close"}
+    verdict = verdict_of(stub_records(failing))
+    assert verdict.passed is False
+    assert verdict.deciding_passed["messages/transfer/agree/close"] is False
+    assert verdict.deciding_passed["messages/transfer/agree/split"] is True
+    assert "transfer agree on close: not better than direct" in verdict.failures
+    assert verdict.failures[-1] == "passes on the average of all conditions, which does not count"
+    assert not any("split" in sentence for sentence in verdict.failures)
+    # split fails too: both are named; with the `all` records failing as well there is no average sentence
+    records = stub_records({"messages/transfer/target/split", "messages/transfer/agree/all", "messages/transfer/target/all"})
+    verdict = verdict_of(records)
+    assert verdict.passed is False and "transfer target on split: not better than random" in verdict.failures
+    assert not any("average" in sentence for sentence in verdict.failures)
+    # the reference comparison never fails a record
+    assert not any("human" in sentence for sentence in verdict.failures)
+
+
+def test_verdict_fails_on_decline_share_in_any_condition():
+    records = stub_records()
+    assert verdict_of(records, {"far": 0.5, "split": 0.5, "close": 0.5}).passed is True  # at the limit is within it
+    verdict = verdict_of(records, {"far": 0.6, "split": 0.2, "close": 0.3})
+    assert verdict.passed is False
+    assert verdict.failures == ("declines 60% of real messages on far (limit 50%)",)
+    assert all(verdict.deciding_passed.values())  # the four records themselves passed
+    verdict = verdict_of(records, {"far": 0.1, "split": 0.2, "close": 0.61})
+    assert verdict.failures == ("declines 61% of real messages on close (limit 50%)",)
+    with pytest.raises(ValueError, match="exactly"):
+        verdict_of(records, {"far": 0.1, "split": 0.2})
+
+
+def test_render_never_prints_a_bare_score():
+    records = stub_records({"messages/transfer/agree/close"}, value=0.9137)
+    verdict = verdict_of(records)
+    text = render_verdict(verdict, records)
+    lines = text.splitlines()
+    assert lines[0] == "FAIL"
+    assert lines[1 : 1 + len(verdict.failures)] == list(verdict.failures)
+    by = by_what(records)
+    remaining = text
+    for what in verdict.deciding:
+        block = render(by[what])
+        assert block in text  # the full report, comparisons and all
+        remaining = remaining.replace(block, "")
+    assert "0.9137" in text
+    assert all("0.9137" not in line for line in remaining.splitlines())  # no translator value outside the blocks
+    passing = stub_records()
+    assert render_verdict(verdict_of(passing), passing).splitlines()[0] == "PASS"
+    with pytest.raises(ValueError, match="records"):
+        render_verdict(verdict, records[:3])
+
+
+# --- writing -----------------------------------------------------------------------------------------------
+
+
+def test_development_scores_replace_the_folder(tmp_path):
+    scores = tmp_path / "scores"
+    (scores / "development").mkdir(parents=True)
+    (scores / "development" / "stale.json").write_text("{}")
+    records = stub_records()
+    verdict = verdict_of(records)
+    write_development(scores, records, verdict)
+    names = sorted(p.name for p in (scores / "development").iterdir())
+    assert names == sorted([r.what.replace("/", "_") + ".json" for r in records] + ["verdict.json"])
+    assert len(names) == 17
+    assert json.loads((scores / "development" / "verdict.json").read_text()) == json.loads(json.dumps(asdict(verdict)))
+    assert [p.name for p in scores.iterdir()] == ["development"]  # no temporary sibling is left
+
+
+def test_a_failed_development_write_keeps_the_earlier_folder_and_leaves_no_part(tmp_path, monkeypatch):
+    scores = tmp_path / "scores"
+    (scores / "development").mkdir(parents=True)
+    (scores / "development" / "old.json").write_text("{}")
+    calls = []
+    real = score.to_json
+
+    def killed(record):
+        calls.append(record.what)
+        if len(calls) == 3:
+            raise RuntimeError("killed")
+        return real(record)
+
+    monkeypatch.setattr(score, "to_json", killed)
+    records = stub_records()
+    with pytest.raises(RuntimeError, match="killed"):
+        write_development(scores, records, verdict_of(records))
+    assert [p.name for p in scores.iterdir()] == ["development"]
+    assert [p.name for p in (scores / "development").iterdir()] == ["old.json"]
+
+
+def test_final_set_is_written_whole(tmp_path):
+    scores = tmp_path / "scores"
+    records = stub_records(split="test")
+    verdict = verdict_of(records)
+    write_final_set(scores, records, verdict)
+    names = sorted(p.name for p in (scores / "final").iterdir())
+    assert names == sorted([r.what.replace("/", "_") + ".final.json" for r in records] + ["verdict.json"])
+    assert [p.name for p in scores.iterdir()] == ["final"]
+    with pytest.raises(FinalExistsError):
+        write_final_set(scores, records, verdict)
+    assert sorted(p.name for p in (scores / "final").iterdir()) == names
+
+
+def test_final_rename_race_is_final_exists(tmp_path, monkeypatch):
+    scores = tmp_path / "scores"
+    records = stub_records(split="test")
+    real = os.rename
+
+    def race(source, destination):
+        # another run finishes first, between the check and the rename
+        (scores / "final").mkdir()
+        (scores / "final" / "theirs.json").write_text("first")
+        return real(source, destination)
+
+    monkeypatch.setattr(score.os, "rename", race)
+    with pytest.raises(FinalExistsError):
+        write_final_set(scores, records, verdict_of(records))
+    assert [p.name for p in scores.iterdir()] == ["final"]  # no .part left
+    assert (scores / "final" / "theirs.json").read_text() == "first"
+
+
+def test_other_rename_errors_are_not_final_exists(tmp_path, monkeypatch):
+    scores = tmp_path / "scores"
+    records = stub_records(split="test")
+
+    def broken(source, destination):
+        raise OSError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(score.os, "rename", broken)
+    with pytest.raises(OSError, match="denied") as raised:
+        write_final_set(scores, records, verdict_of(records))
+    assert not isinstance(raised.value, FinalExistsError)
+    assert list(scores.iterdir()) == []
+
+
+def test_interrupted_final_leaves_no_final_directory(tmp_path, monkeypatch):
+    scores = tmp_path / "scores"
+    records = stub_records(split="test")
+    real = score.write_final
+    calls = []
+
+    def killed(record, directory):
+        calls.append(record.what)
+        if len(calls) == 3:
+            raise RuntimeError("killed")
+        return real(record, directory)
+
+    monkeypatch.setattr(score, "write_final", killed)
+    with pytest.raises(RuntimeError, match="killed"):
+        write_final_set(scores, records, verdict_of(records))
+    assert len(calls) == 3
+    assert list(scores.iterdir()) == []  # no final/, no .part

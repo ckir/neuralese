@@ -685,3 +685,214 @@ def test_translator_json_is_replaced_atomically_and_its_record_comes_last(ready,
     assert order == [("json", False), ("record", True)]  # no old record beside the new file; the record is written after it
     assert not list(root.glob(".*.tmp"))
     assert json.loads((root / "translator.json").read_text()) == canned_calibration()
+
+
+# --- the score command ---------------------------------------------------------------------------------
+
+
+def score_cmd(artifacts: Path, *flags: str) -> int:
+    return cli.main(["messages", "score", "--artifacts", str(artifacts), *flags])
+
+
+@pytest.fixture
+def scorable(translated, trained_root, tmp_path, monkeypatch):
+    """A private copy of the artifacts after the translator step, with the settings and the corpus patched in."""
+    shutil.copytree(translated / "artifacts", tmp_path / "artifacts")
+    monkeypatch.setattr(commands, "current_settings", lambda: TINY)
+    monkeypatch.setattr(commands, "corpus_path", lambda: trained_root / "corpus.csv")
+    return tmp_path / "artifacts"
+
+
+def stub_score(monkeypatch, calls=None):
+    """Replace score_split by one that returns hand-made records of the split asked for."""
+    from tests.test_messages_score import stub_records, verdict_of
+
+    def fake(split, *args, **kwargs):
+        if calls is not None:
+            calls.append((split, args, kwargs))
+        records = stub_records(split=split)
+        return records, verdict_of(records)
+
+    monkeypatch.setattr(commands, "score_split", fake)
+
+
+def tree_bytes(directory: Path) -> dict:
+    return {str(p.relative_to(directory)): p.read_bytes() for p in sorted(directory.rglob("*")) if p.is_file()}
+
+
+def test_score_parses_final_json_and_artifacts():
+    parser, _ = cli._build_parser()
+    default = parser.parse_args(["messages", "score"])
+    assert (default.group, default.action, default.handler) == ("messages", "score", "run_score")
+    assert (default.final, default.json, default.artifacts) == (False, False, "artifacts")
+    given = parser.parse_args(["messages", "score", "--final", "--json", "--artifacts", "out"])
+    assert (given.final, given.json, given.artifacts) == (True, True, "out")
+
+
+def test_score_refuses_without_gates_or_translator(scorable, monkeypatch, capsys):
+    root = scorable / "messages"
+    calls = []
+    stub_score(monkeypatch, calls)
+    stale = root / "scores" / "development"
+    stale.mkdir(parents=True)
+    (stale / "x.json").write_text("{}")
+    good = gates_of(scorable)
+    for gates, named in (
+        ({**good, "agents": {"passed": False}}, "agents"),
+        ({"agents": good["agents"]}, "yardstick"),
+        ({**good, "yardstick": {"scoring": {"passed": False}}}, "yardstick"),
+        ({"yardstick": good["yardstick"]}, "agents"),
+        ({}, "yardstick"),
+    ):
+        (root / "gates.json").write_text(json.dumps(gates))
+        capsys.readouterr()
+        for flags in ((), ("--final",)):
+            assert score_cmd(scorable, *flags) == 3
+            err = capsys.readouterr().err
+            assert len(err.splitlines()) == 1 and "score refused" in err and named in err and "neuralese messages train" in err
+        assert (stale / "x.json").read_text() == "{}" and not (root / "scores" / "final").exists()
+    (root / "gates.json").write_text(json.dumps(good))
+    translator = (root / "translator.json").read_bytes()
+    (root / "translator.json").unlink()
+    assert score_cmd(scorable) == 3
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1 and "translator.json" in err and "--step translator" in err
+    (root / "translator.json.record.json").rename(root / "moved.json")
+    (root / "translator.json").write_bytes(translator)
+    assert score_cmd(scorable) == 3  # a result with no record
+    assert "no stored record" in capsys.readouterr().err
+    assert calls == [] and (stale / "x.json").read_text() == "{}"
+
+
+def test_score_with_a_part_from_another_half_stops_with_the_stored_record_message(scorable, monkeypatch, capsys):
+    root = scorable / "messages"
+    calls = []
+    stub_score(monkeypatch, calls)
+    shutil.copy(root / "listener-scoring.pt", root / "listener-translator.pt")
+    assert score_cmd(scorable) == 3
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1 and "listener_sha256" in err and "Run:" in err
+    assert calls == []
+
+
+def test_score_end_to_end_on_the_synthetic_corpus(scorable, trained_root, capsys):
+    # the fixture is `train --step all` (listeners, agents, translator) on the tiny settings; the score step runs for real
+    root = scorable / "messages"
+    capsys.readouterr()
+    assert score_cmd(scorable) == 0  # whatever the verdict
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] in ("PASS", "FAIL")
+    development = root / "scores" / "development"
+    names = sorted(p.name for p in development.iterdir())
+    assert len(names) == 17 and "verdict.json" in names
+    assert "messages_transfer_agree_close.json" in names and "messages_in_round_target_far.json" in names
+    verdict = json.loads((development / "verdict.json").read_text())
+    assert verdict["split"] == "development" and verdict["translator_sha256"] == sha256_file(root / "translator.json")
+    assert verdict["passed"] == (out.splitlines()[0] == "PASS")
+    for name in names:
+        if name != "verdict.json":
+            record = json.loads((development / name).read_text())
+            assert record["split"] == "development" and record["what"].replace("/", "_") + ".json" == name
+            assert set(record["model"]) == {"agents", "translator_listener", "scoring_listener", "translator"}
+            assert [part["seed"] for part in record["model"]["agents"]] == [0, 1, 2]
+            assert record["model"]["scoring_listener"]["inputs"]["train_half"] == "B"
+            assert record["model"]["translator_listener"]["inputs"]["train_half"] == "A"
+            assert record["model"]["translator"] == dataclasses.asdict(commands.translator_record(root))
+    for what in verdict["deciding"]:
+        assert f"translator ({what}, development," in out  # each deciding record's report, comparisons beneath it
+    assert not (root / "scores" / "final").exists()
+    assert not [p for p in (root / "scores").iterdir() if p.name != "development"]  # no temporary sibling
+
+
+def test_score_json_prints_one_object_with_the_verdict_and_the_records(scorable, capsys):
+    capsys.readouterr()
+    assert score_cmd(scorable, "--json") == 0
+    document = json.loads(capsys.readouterr().out)
+    assert set(document) == {"verdict", "records"}
+    assert len(document["records"]) == 16 and document["verdict"]["split"] == "development"
+    development = scorable / "messages" / "scores" / "development"
+    for record in document["records"]:
+        assert record == json.loads((development / (record["what"].replace("/", "_") + ".json")).read_text())
+    assert document["verdict"] == json.loads((development / "verdict.json").read_text())
+
+
+def test_score_replaces_the_development_folder(scorable, monkeypatch):
+    stub_score(monkeypatch)
+    development = scorable / "messages" / "scores" / "development"
+    development.mkdir(parents=True)
+    (development / "stale.json").write_text("{}")
+    assert score_cmd(scorable) == 0
+    assert not (development / "stale.json").exists() and len(list(development.iterdir())) == 17
+
+
+def test_score_hands_score_split_the_translators_parts_and_the_scoring_listener(scorable, trained_root, monkeypatch):
+    calls = []
+    stub_score(monkeypatch, calls)
+    root = scorable / "messages"
+    assert score_cmd(scorable) == 0
+    ((split, args, kwargs),) = calls
+    corpus, agents, translator_listener, translator_vocabulary, scoring_listener, scoring_vocabulary, translator, sha, parts = args
+    assert split == "development" and kwargs == {"settings": TINY}
+    assert sorted(agents) == [0, 1, 2] and sha == sha256_file(root / "translator.json")
+    assert translator == json.loads((root / "translator.json").read_text())
+    translators, _ = load_listener(
+        root / "listener-translator.pt", commands.listener_record("translator's listener", 10, "A"), settings=TINY, remedy="x"
+    )
+    scoring, _ = load_listener(
+        root / "listener-scoring.pt", commands.listener_record("scoring listener", 20, "B"), settings=TINY, remedy="x"
+    )
+    assert torch.equal(translator_listener.encode_text(["red"]), translators.encode_text(["red"]))
+    assert torch.equal(scoring_listener.encode_text(["red"]), scoring.encode_text(["red"]))
+    assert not torch.equal(translator_listener.encode_text(["red"]), scoring_listener.encode_text(["red"]))
+    assert list(parts) == ["agents", "translator_listener", "scoring_listener", "translator"]
+    assert parts["translator"] == dataclasses.asdict(commands.translator_record(root))
+    assert parts["scoring_listener"] == dataclasses.asdict(commands.listener_record("scoring listener", 20, "B"))
+    assert parts["agents"] == [dataclasses.asdict(commands.agent_record(s)) for s in (0, 1, 2)]
+
+
+def test_final_twice_is_refused_before_computing(scorable, monkeypatch, capsys):
+    calls = []
+    stub_score(monkeypatch, calls)
+    root = scorable / "messages"
+    assert score_cmd(scorable, "--final") == 0
+    assert [call[0] for call in calls] == ["test"]  # --final scores the test split
+    final = root / "scores" / "final"
+    assert len(list(final.iterdir())) == 17 and not (root / "scores" / "development").exists()
+    before = tree_bytes(final)
+    capsys.readouterr()
+    with pytest.raises(FinalExistsError):
+        commands._score(root, final=True, as_json=False)
+    assert score_cmd(scorable, "--final") == 3
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1 and "final" in err and "already exists" in err
+    assert len(calls) == 1  # score_split was not called again
+    assert tree_bytes(final) == before
+    assert [p.name for p in (root / "scores").iterdir()] == ["final"]
+    assert score_cmd(scorable) == 0  # development scoring is still allowed
+    assert tree_bytes(final) == before
+
+
+def test_final_is_refused_before_anything_is_loaded(scorable, monkeypatch):
+    root = scorable / "messages"
+    (root / "scores" / "final").mkdir(parents=True)
+
+    def boom(*args, **kwargs):
+        raise AssertionError("loaded or computed")
+
+    for name in ("load_corpus", "load_listener", "load_agents", "score_split"):
+        monkeypatch.setattr(commands, name, boom)
+    with pytest.raises(FinalExistsError):
+        commands._score(root, final=True, as_json=False)
+
+
+def test_final_scores_the_test_split_for_real(scorable, capsys):
+    root = scorable / "messages"
+    assert score_cmd(scorable, "--final") == 0
+    final = root / "scores" / "final"
+    names = sorted(p.name for p in final.iterdir())
+    assert len(names) == 17 and "verdict.json" in names and "messages_transfer_target_split.final.json" in names
+    record = json.loads((final / "messages_transfer_agree_all.final.json").read_text())
+    corpus = load_corpus(commands.corpus_path())
+    assert record["split"] == "test" and record["n_items"] == len(split_rounds(corpus, "test"))
+    assert json.loads((final / "verdict.json").read_text())["split"] == "test"
+    assert score_cmd(scorable, "--final") == 3

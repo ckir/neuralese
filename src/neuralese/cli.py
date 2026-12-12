@@ -1,4 +1,4 @@
-"""Command line entry point: `neuralese stage0 check | measure | count | pair` and `neuralese messages train`."""
+"""Command line entry point: `neuralese stage0 check | measure | count | pair` and `neuralese messages train | score`."""
 
 import argparse
 import re
@@ -77,6 +77,11 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
     train.add_argument("--step", choices=MESSAGES_STEPS, default="all", help="which step to run (default all: in order, stopping at the first failed gate)")
     train.add_argument("--artifacts", default="artifacts", metavar="DIR", help="where the trained parts go, under DIR/messages (default artifacts)")
     train.set_defaults(handler="run_train")
+    score = message_actions.add_parser("score", help="score the translator against its baselines and controls, and print the verdict")
+    score.add_argument("--final", action="store_true", help="score the test split, once (refused when a final score exists)")
+    score.add_argument("--json", action="store_true", help="print one JSON object with the verdict and the records instead of the report")
+    score.add_argument("--artifacts", default="artifacts", metavar="DIR", help="where the trained parts are, under DIR/messages (default artifacts)")
+    score.set_defaults(handler="run_score")
     return parser, {"stage0": stage0, "messages": messages}
 
 

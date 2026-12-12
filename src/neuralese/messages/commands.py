@@ -1,6 +1,7 @@
-"""`neuralese messages train`: the steps, the artifact layout and the error boundary."""
+"""`neuralese messages train | score`: the steps, the artifact layout and the error boundary."""
 
 import argparse
+import dataclasses
 import functools
 import json
 import os
@@ -16,18 +17,19 @@ from neuralese.messages.agents import agent_success, load_agents, save_agents, t
 from neuralese.messages.contexts import ContextError
 from neuralese.messages.corpus import CorpusLayoutError, build_inventory, load_corpus, split_rounds
 from neuralese.messages.listener import load_listener, save_listener, train_listener
+from neuralese.messages.score import refuse_existing_final, render_verdict, score_split, write_development, write_final_set
 from neuralese.messages.settings import Settings
-from neuralese.messages.translate import calibrate, save_translator
+from neuralese.messages.translate import calibrate, load_translator, save_translator
 from neuralese.provenance import code_version, sha256_file
 from neuralese.records import RecordError
-from neuralese.scoring.record import FinalExistsError
+from neuralese.scoring.record import FinalExistsError, to_json
 
 # Errors the user can act on: printed as one line, exit code 3. Nothing else is caught.
 KNOWN_ERRORS = (RecordError, FinalExistsError, FetchError, CorpusLayoutError, ContextError)
 STEP_ORDER = ("listeners", "agents", "translator")
 TRAIN_COMMAND = "neuralese messages train"
 # What each step needs to have passed before it may run.
-REQUIRES = {"listeners": (), "agents": ("yardstick",), "translator": ("yardstick", "agents")}
+REQUIRES = {"listeners": (), "agents": ("yardstick",), "translator": ("yardstick", "agents"), "score": ("yardstick", "agents")}
 OWN_GATE = {"listeners": "yardstick", "agents": "agents", "translator": None}  # the translator has no gate
 REMEDY_STEP = {"yardstick": "listeners", "agents": "agents"}
 
@@ -286,3 +288,68 @@ def run_train(args: argparse.Namespace) -> int:
         if code != 0:
             return code
     return 0
+
+
+def _score(root: Path, *, final: bool, as_json: bool) -> int:
+    """Score the translator on the development split (or, with `final`, the test split, once) and print the verdict."""
+    refusal = _refusal(root, "score")
+    if refusal is not None:
+        print(refusal, file=sys.stderr)
+        return 3
+    scores = root / "scores"
+    if final:
+        refuse_existing_final(scores)  # before anything is loaded or computed
+    settings = current_settings()
+    expected = translator_record(root)
+    translator = load_translator(root / "translator.json", expected, remedy=f"{TRAIN_COMMAND} --step translator")
+    translator_sha256 = sha256_file(root / "translator.json")
+    translator_expected = listener_record("translator's listener", settings.translator_listener_seed, "A")
+    scoring_expected = listener_record("scoring listener", settings.scoring_listener_seed, "B")
+    listeners = f"{TRAIN_COMMAND} --step listeners"
+    translator_listener, translator_vocabulary = load_listener(
+        root / "listener-translator.pt", translator_expected, settings=settings, remedy=listeners
+    )
+    scoring_listener, scoring_vocabulary = load_listener(
+        root / "listener-scoring.pt", scoring_expected, settings=settings, remedy=listeners
+    )
+    agents = {
+        seed: load_agents(
+            root / f"agents-seed{seed}.pt", agent_record(seed), settings=settings, remedy=f"{TRAIN_COMMAND} --step agents"
+        )
+        for seed in settings.agent_seeds
+    }
+    corpus = load_corpus(corpus_path())
+    part_records = {
+        "agents": [dataclasses.asdict(agent_record(seed)) for seed in settings.agent_seeds],
+        "translator_listener": dataclasses.asdict(translator_expected),
+        "scoring_listener": dataclasses.asdict(scoring_expected),
+        "translator": dataclasses.asdict(expected),
+    }
+    records, verdict = score_split(
+        "test" if final else "development",
+        corpus,
+        agents,
+        translator_listener,
+        translator_vocabulary,
+        scoring_listener,
+        scoring_vocabulary,
+        translator,
+        translator_sha256,
+        part_records,
+        settings=settings,
+    )
+    if final:
+        write_final_set(scores, records, verdict)
+    else:
+        write_development(scores, records, verdict)
+    if as_json:
+        document = {"verdict": dataclasses.asdict(verdict), "records": [json.loads(to_json(r)) for r in records]}
+        print(json.dumps(document, sort_keys=True, indent=2, allow_nan=False))
+    else:
+        print(render_verdict(verdict, records))
+    return 0
+
+
+@_boundary
+def run_score(args: argparse.Namespace) -> int:
+    return _score(Path(args.artifacts) / "messages", final=args.final, as_json=args.json)
