@@ -7,14 +7,18 @@ differences that each have a named cause:
 
 - the position fix (capstone round 1, d16b163) lets 58 questions of two anthem categories reach the model
   that the recorded run removed at `position`; their predictions were never recorded;
-- the stricter sharing rule for worked examples leaves 3 questions whose answer is "Athens" without a
-  prefix (their category's example answer is "Classical Athens");
-- the strict clean-name rule for answers (owner ruling 2026-12-12) removes 15 questions whose accepted
-  answer names are empty, 4 of which the recorded run kept.
+- the stricter sharing rule for worked examples leaves 8 questions without a prefix that reached the model
+  in the recorded run (7 answered "Athens", whose category's example answer is "Classical Athens");
+- the strict clean-name rule for answers (owner ruling 2026-12-12) removes 139 questions that reached the
+  model in the recorded run, because their accepted answer names are empty; 4 of them the recorded run kept.
+
+Those are the counts over all 36,302 questions (measured 2026-12-12; no other question differs). The test
+replays a fixed slice, so it pins 3 of the 8 and 15 of the 139 by uid (`NO_PREFIX_TODAY`,
+`EMPTY_ANSWERS_TODAY`), and the 58 rescued questions in full.
 
 It skips where the pinned CSV or the pinned tokenizer is not cached (CI has neither). For speed it replays a
 fixed slice: every question that reached the step-2 prompt or was removed before the model, every example
-question, every question with a named difference, and seeded samples of the rest.
+question, the pinned questions below, and seeded samples of the rest.
 
 What it cannot see: the record holds token ids, not prompt texts, so the replay looks each prediction up by
 the prompt today's code builds. A change to the text of the worked-example lines therefore goes unseen

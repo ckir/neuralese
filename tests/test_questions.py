@@ -279,3 +279,15 @@ def test_a_uid_that_is_not_an_integer_is_refused(sample_csv, tmp_path):
     path = rewrite(sample_csv, tmp_path / "uid.csv", edit)
     with pytest.raises(ValueError, match="is not an integer"):
         load_questions(path)
+
+
+def test_make_pairs_pairs_each_question_with_the_earliest_later_partner():
+    uids = list(range(7))  # one (category, split) group
+    order = sorted(uids)
+    random.Random(0).shuffle(order)  # the order the docstring promises: by uid, then shuffled with the seed
+    # the second question of that order shares its answer with the first, so the first must skip it
+    answers = {uid: f"A{uid}" for uid in uids}
+    answers[order[1]] = answers[order[0]]
+    questions = [make_question(uid, fact_id=f"Q{uid}", answer=answers[uid]) for uid in uids]
+    pairs = [[a.uid, b.uid] for a, b in make_pairs(questions, seed=0)]
+    assert pairs == [[order[0], order[2]], [order[1], order[3]], [order[4], order[5]]]  # the last one is left over

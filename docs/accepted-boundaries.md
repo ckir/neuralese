@@ -23,11 +23,24 @@ they are tracked debt in the anomalies log. Add new entries under a dated headin
   caller reports the same error either way. Compensation:
   `tests/test_records.py::test_a_record_file_that_is_not_utf8_stops_with_a_remedy` pins the behaviour.
   Anchor: `src/neuralese/records.py:53`.
-- **The start of `make_pairs`' inner loop is not pinned**: starting it earlier cannot change a pairing,
+- **Starting `make_pairs`' inner loop at 0 instead of `i + 1` is not pinned**: it cannot change a pairing,
   because the pairing condition is symmetric and an earlier unpaired question already failed against every
-  later one. Compensation: that symmetry (`src/neuralese/thoughts/questions.py:133`) and
+  later one. (Starting it at `i - 1` does change pairings and is pinned by
+  `tests/test_questions.py::test_make_pairs_pairs_each_question_with_the_earliest_later_partner`.)
+  Compensation: that symmetry (`src/neuralese/thoughts/questions.py:133`) and
   `tests/test_questions.py::test_make_pairs_does_not_depend_on_input_order`. Anchor:
   `src/neuralese/thoughts/questions.py:131`.
+- **Dropping `attention_mask=mask` from the batched forward pass changes no logit** under the pinned
+  transformers 5.27 with `use_cache=False` and our `position_ids` (measured 2026-12-12: the mutant matches
+  single-prompt `capture` within 1e-7 on both tiny architectures; with the cache on, the same call differs by
+  0.2). The likely cause, not yet read in the source, is that transformers splits a batch into packed
+  sequences where `position_ids` restart at 0. Compensation: the explicit mask stays, and
+  `tests/test_model.py::test_batched_logits_match_single_not_just_the_top_token` catches any change that
+  does alter the logits. Re-open on a transformers upgrade. Anchor: `src/neuralese/thoughts/model.py:243`.
+- **Dropping `padding_side="left"` from the batched tokenizer call is not observable**: `load_model` sets
+  the tokenizer's padding side to left (`src/neuralese/thoughts/model.py:79`), and so does the test
+  fixture. Compensation: that line and the batch tests in `tests/test_model.py`. Anchor:
+  `src/neuralese/thoughts/model.py:234`.
 - **The final-test refusal race in `run_count` is not driven**: if the marker appears between the check and
   its creation, only the message differs. Compensation: the marker is created with mode `"x"`, so the second
   run still stops (`src/neuralese/stage0.py:416`). Anchor: `src/neuralese/stage0.py:418-420`.

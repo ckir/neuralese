@@ -361,3 +361,21 @@ def test_a_uri_in_any_field_keeps_a_question_out_of_the_examples(field):
     # with the URI in one field the question is passed over, and the two others still fill the category
     assert uids_of(category_examples([tainted, *pool], shots=2)) == {"books": [2, 3]}
     assert tainted.uid not in {e.uid for e in category_examples([tainted, *pool], shots=2)["books"]}
+
+
+def test_an_answer_that_starts_with_a_common_word_still_shares_by_its_first_word():
+    # "The Hague" is not a clean name, and its clean alias starts with another word, so only the answer's own first word matches
+    q = dataclasses.replace(make(1, answer="The Hague", fact="Quibble Hall"), answer_aliases=("The Hague", "Den Haag"))
+    e = make(2, answer="The Bronx")
+    assert first_word(q.fact) != first_word(e.fact)
+    assert _shares_with(q, e) is True
+    assert _shares_with(q, dataclasses.replace(e, answer="Bronx")) is False  # the control: no shared first word
+
+
+def test_a_fact_that_starts_with_a_common_word_still_shares_by_its_first_word():
+    # "The Beatles" is not a clean name, and its last word starts differently, so only the fact's own first word matches
+    q = make(1, answer="Zorbland", fact="The Beatles")
+    e = make(2, fact="The Who")
+    assert first_word(q.answer) != first_word(e.answer)
+    assert _shares_with(q, e) is True
+    assert _shares_with(q, dataclasses.replace(e, fact="Who Band")) is False  # the control: no shared first word
