@@ -1,0 +1,175 @@
+"""`neuralese messages train`: the steps, the artifact layout and the error boundary."""
+
+import argparse
+import functools
+import json
+import os
+import shutil
+import sys
+import uuid
+from pathlib import Path
+
+from neuralese import fetch, pins, records
+from neuralese.fetch import FetchError
+from neuralese.messages import gates
+from neuralese.messages.contexts import ContextError
+from neuralese.messages.corpus import CorpusLayoutError, build_inventory, load_corpus, split_rounds
+from neuralese.messages.listener import save_listener, train_listener
+from neuralese.messages.settings import Settings
+from neuralese.provenance import code_version
+from neuralese.records import RecordError
+from neuralese.scoring.record import FinalExistsError
+
+# Errors the user can act on: printed as one line, exit code 3. Nothing else is caught.
+KNOWN_ERRORS = (RecordError, FinalExistsError, FetchError, CorpusLayoutError, ContextError)
+STEP_ORDER = ("listeners", "agents", "translator")
+TRAIN_COMMAND = "neuralese messages train"
+# What each step needs to have passed before it may run.
+REQUIRES = {"listeners": (), "agents": ("yardstick",), "translator": ("yardstick", "agents")}
+OWN_GATE = {"listeners": "yardstick", "agents": "agents", "translator": None}  # the translator has no gate
+REMEDY_STEP = {"yardstick": "listeners", "agents": "agents"}
+
+
+def current_settings() -> Settings:
+    return Settings()
+
+
+def corpus_path() -> Path:
+    return fetch.fetch_pinned(pins.CORPUS_URL, pins.CORPUS_SHA256, "filteredCorpus.csv")
+
+
+def listener_record(role: str, seed: int, half: str) -> records.StoredRecord:
+    return records.StoredRecord(
+        part_type="listener",
+        role=role,
+        split="train",
+        seed=seed,
+        number_format="float32",
+        code_version=code_version(),
+        inputs={"corpus_sha256": pins.CORPUS_SHA256, "train_half": half},
+    )
+
+
+def _boundary(handler):
+    """Print a known error as one line on stderr and return 3."""
+
+    @functools.wraps(handler)
+    def guarded(args: argparse.Namespace) -> int:
+        try:
+            return handler(args)
+        except KNOWN_ERRORS as error:
+            print(" ".join(str(error).split()), file=sys.stderr)
+            return 3
+
+    return guarded
+
+
+def _gates(root: Path) -> dict:
+    path = root / "gates.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def _write_gates(root: Path, data: dict) -> None:
+    """Replace gates.json through a temporary file in the same folder."""
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "gates.json"
+    partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        partial.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def _passed(found: dict, name: str) -> bool:
+    gate = found.get(name)
+    if name == "yardstick":
+        gate = (gate or {}).get("scoring")
+    return isinstance(gate, dict) and gate.get("passed") is True
+
+
+def _refusal(root: Path, step: str) -> str | None:
+    """The message refusing `step` because a gate it needs has not passed, or None."""
+    found = _gates(root)
+    open_gates = [name for name in REQUIRES[step] if not _passed(found, name)]
+    if not open_gates:
+        return None
+    states = ", ".join(
+        f"the {name} gate {'has not passed' if name in found else 'has not been run'}" for name in open_gates
+    )
+    return f"{step} refused: {states}. Run: {TRAIN_COMMAND} --step {REMEDY_STEP[open_gates[0]]}"
+
+
+def _invalidate(root: Path, step: str) -> None:
+    """Before `step` writes anything: drop its own gate (a killed run leaves no passed gate over
+    half-written parts), then the parts downstream of it. scores/final is never touched."""
+    found = _gates(root)
+    if OWN_GATE[step] in found:
+        del found[OWN_GATE[step]]
+        _write_gates(root, found)
+    if step in ("listeners", "agents"):
+        for name in ("translator.json", "translator.json.record.json"):
+            (root / name).unlink(missing_ok=True)
+    shutil.rmtree(root / "scores" / "development", ignore_errors=True)
+
+
+def _train_listeners(root: Path) -> int:
+    settings = current_settings()
+    corpus = load_corpus(corpus_path())
+    half_a = split_rounds(corpus, "train", half="A")
+    half_b = split_rounds(corpus, "train", half="B")
+    development = split_rounds(corpus, "development")
+    root.mkdir(parents=True, exist_ok=True)
+    _invalidate(root, "listeners")
+
+    translators, translator_vocabulary = train_listener(half_a, seed=settings.translator_listener_seed, settings=settings)
+    save_listener(
+        root / "listener-translator.pt",
+        translators,
+        translator_vocabulary,
+        listener_record("translator's listener", settings.translator_listener_seed, "A"),
+    )
+    scoring, scoring_vocabulary = train_listener(half_b, seed=settings.scoring_listener_seed, settings=settings)
+    save_listener(
+        root / "listener-scoring.pt",
+        scoring,
+        scoring_vocabulary,
+        listener_record("scoring listener", settings.scoring_listener_seed, "B"),
+    )
+
+    inventories = {t: set(build_inventory(half_a, t)) for t in settings.inventory_grid}
+    report = {
+        "scoring": gates.yardstick_report(scoring, scoring_vocabulary, development, inventories=inventories, settings=settings),
+        "translator": gates.yardstick_report(translators, translator_vocabulary, development, inventories=inventories, settings=settings),
+    }
+    _write_gates(root, {**_gates(root), "yardstick": report})
+    accuracy = report["scoring"]["accuracy"]
+    if not report["scoring"]["passed"]:
+        print(
+            f"yardstick failed: the scoring listener picks the target in {accuracy:.1%} of development rounds"
+            f" (needed {settings.yardstick * 100:g}%). Stop and report to the owner.",
+            file=sys.stderr,
+        )
+        return 3
+    print(f"yardstick passed: the scoring listener picks the target in {accuracy:.1%} of development rounds")
+    return 0
+
+
+def _run_step(root: Path, step: str) -> int:
+    refusal = _refusal(root, step)
+    if refusal is not None:
+        print(refusal, file=sys.stderr)
+        return 3
+    if step == "listeners":
+        return _train_listeners(root)
+    raise NotImplementedError(f"the {step} step is built in a later task")
+
+
+@_boundary
+def run_train(args: argparse.Namespace) -> int:
+    root = Path(args.artifacts) / "messages"
+    for step in STEP_ORDER if args.step == "all" else (args.step,):
+        code = _run_step(root, step)
+        if code != 0:
+            return code
+    return 0

@@ -17,7 +17,7 @@ class StoredRecord:
     number_format: str  # "float32" | "bfloat16"
     code_version: str
     # Only the keys that apply, from: base_model, base_revision, corpus_sha256,
-    # questions_sha256, fitting_text_sha256, layer.
+    # questions_sha256, fitting_text_sha256, layer, train_half.
     inputs: dict[str, str]
 
 
