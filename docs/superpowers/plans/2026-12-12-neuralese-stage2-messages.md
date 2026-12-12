@@ -504,3 +504,7 @@ def test_translate_before_training_names_the_command(tmp_path, capsys)   # "Run:
 
 - Decisions 5 and 6 were ruled by the owner on 2026-12-12 after a second agy consult (`.clavity/scratch/neuralese-stage2-plan/agy-decline.md`).
 - Stage 1 code is consumed, not changed, except `cli.py` (new group) and the `records.py` comment.
+
+## Stand-downs
+
+Panel review of this plan (2026-12-12): a solo round and three agy rounds (`.clavity/scratch/neuralese-stage2-panel/round1.md` to `round3.md`). Every finding was verified and FOLDED: 4 solo, 21 in round 1, 6 in round 2, and in round 3 (verdict CLEAN) three gaps named in its answers. None was discarded below the floor or accepted unverified. Panel verdict: GREEN.
