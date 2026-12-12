@@ -571,3 +571,32 @@ def test_match_chunks_equals_the_plain_computation_for_every_prefix_and_chunk():
                     values, indices = translate.best_matches(translate.divergence(p_agent, p_human)[:, :size])
                     assert torch.equal(best[key][seed][kind][part], values)
                     assert torch.equal(chosen[key][seed][kind][part], indices)
+
+
+def test_direct_k_scores_each_seeds_candidates_against_that_seeds_picks(monkeypatch):
+    seeds = (0, 1, 2)
+    picks = {seed: torch.full((4, 1), seed) for seed in seeds}
+    asked = []
+
+    def spy(english, agent_pick, contexts, listener, vocabulary):
+        asked.append((english, agent_pick))
+        return {measure: torch.zeros(4) for measure in translate.MEASURES}
+
+    monkeypatch.setattr(translate, "direct_pool", lambda train_rounds, speaker: speaker)  # the pool names its seed
+    monkeypatch.setattr(translate, "neighbours", lambda pool, messages, k: (pool, messages))
+    monkeypatch.setattr(translate, "vote", lambda pool, similarities, indices, k: (similarities, k))
+    monkeypatch.setattr(translate, "item_scores", spy)
+    translate._choose_direct_k(
+        [],
+        {seed: (seed, None) for seed in seeds},
+        {seed: {"real": seed} for seed in seeds},
+        picks,
+        {condition: torch.arange(4) for condition in CONDITIONS},
+        [],
+        None,
+        None,
+        SETTINGS,
+    )
+    assert len(asked) == len(seeds) * len(set(SETTINGS.k_grid))
+    for (seed, _), pick in asked:
+        assert pick is picks[seed]

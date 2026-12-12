@@ -987,6 +987,20 @@ def test_translate_round_prints_english_closeness_and_not_yet_scored(scorable, c
     assert len(lines) == 5
 
 
+def test_translate_matches_with_the_translators_listener(scorable, monkeypatch, capsys):
+    loads = []
+    real_load = commands.load_listener
+
+    def spy(path, expected, **kwargs):
+        loads.append((Path(path).name, expected))
+        return real_load(path, expected, **kwargs)
+
+    monkeypatch.setattr(commands, "load_listener", spy)
+    code, _, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert (code, err) == (0, "")
+    assert loads == [("listener-translator.pt", commands.listener_record("translator's listener", TINY.translator_listener_seed, "A"))]
+
+
 def test_translate_declined_vector_prints_nothing_readable(scorable, capsys):
     translator_path = scorable / "messages" / "translator.json"
     translator = json.loads(translator_path.read_text())

@@ -197,3 +197,26 @@ def test_load_agents_with_wrong_seed_names_the_field(tmp_path):
 def test_load_agents_missing_part_names_the_remedy(tmp_path):
     with pytest.raises(records.RecordError, match="Run: do this"):
         load_agents(tmp_path / "agents-seed0.pt", make_record(), settings=SETTINGS, remedy="do this")
+
+
+def test_training_sends_the_message_through_the_noisy_channel(synthetic, monkeypatch):
+    """The listener hears message + noise * channel_noise in training, never the bare message."""
+    sent, heard = [], []
+    speak, listen = Speaker.forward, AgentListener.forward
+
+    def speaker_spy(self, colours, target):
+        message = speak(self, colours, target)
+        sent.append(message.detach().clone())
+        return message
+
+    def listener_spy(self, messages, colours):
+        heard.append(messages.detach().clone())
+        return listen(self, messages, colours)
+
+    monkeypatch.setattr(Speaker, "forward", speaker_spy)
+    monkeypatch.setattr(AgentListener, "forward", listener_spy)
+    monkeypatch.setattr(agents.torch, "randn_like", lambda tensor: torch.ones_like(tensor))  # the noise is exactly +1
+    train_agents(synthetic["train"], seed=0, settings=SETTINGS)
+    assert sent and len(sent) == len(heard)
+    for message, received in zip(sent, heard):
+        assert torch.allclose(received, message + SETTINGS.channel_noise)
