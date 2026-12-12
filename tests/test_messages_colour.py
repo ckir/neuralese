@@ -56,10 +56,47 @@ def test_to_lab_of_grey_has_zero_chroma():
 
 def test_to_lab_follows_colorsys_for_a_known_colour():
     # HSL (0, 100%, 50%) is sRGB red; its Lab is about (53.24, 80.09, 67.20).
-    assert colorsys.hls_to_rgb(0, 0.5, 1.0) == (1.0, 0.0, 0.0)
     result = to_lab(torch.tensor([0, 100, 50]))
     assert result.tolist() == pytest.approx([53.2408, 80.0925, 67.2032], abs=2e-2)
     assert to_lab(torch.zeros(4, 5, 3)).shape == (4, 5, 3)
+
+
+def reference_lab(hue: float, saturation: float, lightness: float) -> list[float]:
+    """HSL -> Lab in plain Python: the stdlib colorsys for the HSL step, then the brief's constants."""
+    rgb = colorsys.hls_to_rgb(hue / 360, lightness / 100, saturation / 100)
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+    matrix = [
+        [0.4124564, 0.3575761, 0.1804375],
+        [0.2126729, 0.7151522, 0.0721750],
+        [0.0193339, 0.1191920, 0.9503041],
+    ]
+    xyz = [sum(m * c for m, c in zip(row, linear)) for row in matrix]
+    f = []
+    for value, white in zip(xyz, (0.95047, 1.0, 1.08883)):
+        t = value / white
+        f.append(t ** (1 / 3) if t > 216 / 24389 else (24389 / 27 * t + 16) / 116)
+    return [116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2])]
+
+
+def test_to_lab_matches_colorsys_reference_on_a_sweep():
+    # Sector boundaries (h = 60 k, both sides), the hue wrap, grey (s = 0) and both sides of l = 50.
+    hues = [h for k in range(7) for h in (60 * k - 1, 60 * k, 60 * k + 1) if 0 <= h <= 359] + [359]
+    grid = [(h, s, l) for h in hues for s in (0, 1, 50, 99, 100) for l in (0, 25, 49, 50, 51, 75, 100)]
+    generator = torch.Generator().manual_seed(7)
+    random = torch.stack(
+        [
+            torch.randint(0, 360, (1000,), generator=generator),
+            torch.randint(0, 101, (1000,), generator=generator),
+            torch.randint(0, 101, (1000,), generator=generator),
+        ],
+        dim=-1,
+    ).tolist()
+    colours = grid + random
+    assert any(l > 50 and 0 < s for _, s, l in random) and any(l <= 50 and 0 < s for _, s, l in random)
+    actual = to_lab(torch.tensor(colours))
+    expected = torch.tensor([reference_lab(*c) for c in colours], dtype=torch.float64)
+    assert actual.dtype == torch.float64
+    assert torch.allclose(actual, expected, rtol=0, atol=1e-9)
 
 
 def test_features_respect_the_hue_circle():

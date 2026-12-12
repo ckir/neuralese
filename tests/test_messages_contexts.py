@@ -102,11 +102,12 @@ def test_shuffled_keeps_colours_and_moves_the_target():
     assert sorted(result.colours) == sorted(context.colours)
     assert result.colours[result.target] == context.colours[context.target]
     order = torch.randperm(3, generator=key_generator("k")).tolist()
+    assert order != [0, 1, 2]  # the target move below is not vacuous
     assert result.colours == tuple(context.colours[i] for i in order)
     assert shuffled(context, "k") == result
 
 
 def test_impossible_condition_raises_context_error():
     settings = replace(SETTINGS, close_below=0.5, min_difference=0.4, max_candidates=512)
-    with pytest.raises(ContextError, match="close"):
+    with pytest.raises(ContextError, match=rf"close.*{TARGET}|{TARGET}.*close"):
         generate_context(TARGET, "close", key_generator("x"), settings=settings)
