@@ -216,6 +216,21 @@ def stub_matching(monkeypatch):
     monkeypatch.setattr(score, "match_chunks", fake)
 
 
+def test_score_split_matches_with_the_translators_listener(world, monkeypatch, quick):
+    """Decision 5: belief matching, which chooses the English, uses the translator's listener, never the scoring one."""
+    assert world["translator_listener"] is not world["scoring_listener"]
+    firsts = []
+    real_match = score.match_chunks
+
+    def spy(listener, *args, **kwargs):
+        firsts.append(listener)
+        return real_match(listener, *args, **kwargs)
+
+    monkeypatch.setattr(score, "match_chunks", spy)
+    run(world)
+    assert firsts and all(listener is world["translator_listener"] for listener in firsts)
+
+
 def test_control_agree_uses_the_real_message_pick(world, monkeypatch, quick):
     stub_matching(monkeypatch)
     calls = []
