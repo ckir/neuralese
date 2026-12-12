@@ -4,6 +4,7 @@ from dataclasses import replace
 import pytest
 import torch
 
+from neuralese.messages import contexts
 from neuralese.messages.colour import ciede2000, condition_of, to_lab
 from neuralese.messages.contexts import (
     Context,
@@ -263,8 +264,10 @@ def test_contexts_match_across_thread_counts():
     rounds = synthetic_rounds(30)
     try:
         torch.set_num_threads(4)
+        contexts._candidate_lab.cache_clear()
         many = [round_contexts(r, "transfer", settings=SETTINGS) for r in rounds]
         with single_thread():
+            contexts._candidate_lab.cache_clear()
             one = [round_contexts(r, "transfer", settings=SETTINGS) for r in rounds]
         assert one == many
     finally:

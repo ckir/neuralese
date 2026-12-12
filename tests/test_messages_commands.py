@@ -153,8 +153,18 @@ def test_train_listeners_recovers_from_a_corrupt_gates_file(setup):
     root = setup / "messages"
     root.mkdir(parents=True)
     (root / "gates.json").write_text("{")
-    commands._invalidate(root, "listeners")
-    assert not (root / "gates.json").exists()
+    assert train(setup, "listeners") == 0
+    gates = gates_of(setup)
+    assert isinstance(gates, dict) and "yardstick" in gates
+
+
+def test_train_all_recovers_from_a_corrupt_gates_file(setup):
+    root = setup / "messages"
+    root.mkdir(parents=True)
+    (root / "gates.json").write_text("{")
+    assert train(setup, "all") == 0  # the same code as "all" on this fixture with no corrupt file (measured 0)
+    gates = gates_of(setup)
+    assert isinstance(gates, dict) and "yardstick" in gates
 
 
 @pytest.mark.parametrize(

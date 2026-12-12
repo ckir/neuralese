@@ -153,6 +153,8 @@ def _passed(found: dict, name: str) -> bool:
 
 def _refusal(root: Path, step: str) -> str | None:
     """The message refusing `step` because a gate it needs has not passed, or None."""
+    if not REQUIRES[step]:
+        return None  # a step that needs no gate must not read gates.json: an unreadable one is its own recovery
     found = _gates(root)
     open_gates = [name for name in REQUIRES[step] if not _passed(found, name)]
     if not open_gates:
