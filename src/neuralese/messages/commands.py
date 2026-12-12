@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import uuid
+import warnings
 from pathlib import Path
 
 import torch
@@ -293,6 +294,13 @@ def run_train(args: argparse.Namespace) -> int:
     return 0
 
 
+def _stored_record(path: Path, expected: records.StoredRecord, remedy: str) -> dict:
+    """The record stored beside `path`, as the loader that just read the part checked it (no second warning)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", records.RecordWarning)
+        return dataclasses.asdict(records.check_record(path, expected, remedy=remedy))
+
+
 def _score(root: Path, *, final: bool, as_json: bool) -> int:
     """Score the translator on the development split (or, with `final`, the test split, once) and print the verdict."""
     refusal = _refusal(root, "score")
@@ -322,11 +330,15 @@ def _score(root: Path, *, final: bool, as_json: bool) -> int:
         for seed in settings.agent_seeds
     }
     corpus = load_corpus(corpus_path())
+    agents_remedy = f"{TRAIN_COMMAND} --step agents"
     part_records = {
-        "agents": [dataclasses.asdict(agent_record(seed)) for seed in settings.agent_seeds],
-        "translator_listener": dataclasses.asdict(translator_expected),
-        "scoring_listener": dataclasses.asdict(scoring_expected),
-        "translator": dataclasses.asdict(expected),
+        "agents": [
+            _stored_record(root / f"agents-seed{seed}.pt", agent_record(seed), agents_remedy) for seed in settings.agent_seeds
+        ],
+        "translator_listener": _stored_record(root / "listener-translator.pt", translator_expected, listeners),
+        "scoring_listener": _stored_record(root / "listener-scoring.pt", scoring_expected, listeners),
+        "translator": _stored_record(root / "translator.json", expected, f"{TRAIN_COMMAND} --step translator"),
+        "scoring_listener_sha256": sha256_file(root / "listener-scoring.pt"),
     }
     records, verdict = score_split(
         "test" if final else "development",

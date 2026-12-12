@@ -793,7 +793,9 @@ def test_score_end_to_end_on_the_synthetic_corpus(scorable, trained_root, capsys
         if name != "verdict.json":
             record = json.loads((development / name).read_text())
             assert record["split"] == "development" and record["what"].replace("/", "_") + ".json" == name
-            assert set(record["model"]) == {"agents", "translator_listener", "scoring_listener", "translator"}
+            assert set(record["model"]) == {
+                "agents", "translator_listener", "scoring_listener", "translator", "scoring_listener_sha256"
+            }
             assert [part["seed"] for part in record["model"]["agents"]] == [0, 1, 2]
             assert record["model"]["scoring_listener"]["inputs"]["train_half"] == "B"
             assert record["model"]["translator_listener"]["inputs"]["train_half"] == "A"
@@ -844,10 +846,30 @@ def test_score_hands_score_split_the_translators_parts_and_the_scoring_listener(
     assert torch.equal(translator_listener.encode_text(["red"]), translators.encode_text(["red"]))
     assert torch.equal(scoring_listener.encode_text(["red"]), scoring.encode_text(["red"]))
     assert not torch.equal(translator_listener.encode_text(["red"]), scoring_listener.encode_text(["red"]))
-    assert list(parts) == ["agents", "translator_listener", "scoring_listener", "translator"]
-    assert parts["translator"] == dataclasses.asdict(commands.translator_record(root))
-    assert parts["scoring_listener"] == dataclasses.asdict(commands.listener_record("scoring listener", 20, "B"))
-    assert parts["agents"] == [dataclasses.asdict(commands.agent_record(s)) for s in (0, 1, 2)]
+    assert list(parts) == ["agents", "translator_listener", "scoring_listener", "translator", "scoring_listener_sha256"]
+
+    def stored(name):  # the .record.json beside the part, as it is on disk
+        return json.loads((root / f"{name}.record.json").read_text())
+
+    assert parts["translator"] == stored("translator.json")
+    assert parts["translator_listener"] == stored("listener-translator.pt")
+    assert parts["scoring_listener"] == stored("listener-scoring.pt")
+    assert parts["agents"] == [stored(f"agents-seed{s}.pt") for s in (0, 1, 2)]
+    assert parts["scoring_listener_sha256"] == sha256_file(root / "listener-scoring.pt")
+
+
+def test_score_records_stamp_the_stored_part_records(scorable, trained_root):
+    root = scorable / "messages"
+    path = root / "listener-scoring.pt.record.json"
+    stored = json.loads(path.read_text())
+    assert stored["code_version"] != "0000000"
+    path.write_text(json.dumps({**stored, "code_version": "0000000"}))
+    assert score_cmd(scorable) == 0
+    development = root / "scores" / "development"
+    for record_file in development.glob("messages_*.json"):
+        model = json.loads(record_file.read_text())["model"]
+        assert model["scoring_listener"]["code_version"] == "0000000"  # the stored stamp, not this run's
+        assert model["translator_listener"]["code_version"] == code_version()
 
 
 def test_final_twice_is_refused_before_computing(scorable, monkeypatch, capsys):
