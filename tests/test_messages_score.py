@@ -575,6 +575,43 @@ def test_final_rename_race_is_final_exists(tmp_path, monkeypatch):
     assert (scores / "final" / "theirs.json").read_text() == "first"
 
 
+def test_a_file_named_final_that_appears_before_the_rename_is_final_exists(tmp_path, monkeypatch):
+    scores = tmp_path / "scores"
+    records = stub_records(split="test")
+    real = os.rename
+
+    def race(source, destination):
+        (scores / "final").write_text("theirs")  # a file, so the rename fails with ENOTDIR
+        return real(source, destination)
+
+    monkeypatch.setattr(score.os, "rename", race)
+    with pytest.raises(FinalExistsError, match="already exists"):
+        write_final_set(scores, records, verdict_of(records))
+    assert [p.name for p in scores.iterdir()] == ["final"] and (scores / "final").read_text() == "theirs"
+
+
+def test_the_final_set_is_flushed_before_the_rename(tmp_path, monkeypatch):
+    scores = tmp_path / "scores"
+    records = stub_records(split="test")
+    events = []
+    real_fsync, real_rename = os.fsync, os.rename
+
+    def fsync(descriptor):
+        events.append("fsync")
+        return real_fsync(descriptor)
+
+    def rename(source, destination):
+        events.append("rename")
+        return real_rename(source, destination)
+
+    monkeypatch.setattr(score.os, "fsync", fsync)
+    monkeypatch.setattr(score.os, "rename", rename)
+    write_final_set(scores, records, verdict_of(records))
+    rename_at = events.index("rename")
+    assert events[:rename_at].count("fsync") >= len(records) + 2  # every record, the verdict and the part directory
+    assert events[rename_at + 1 :] == ["fsync"]  # the scores directory
+
+
 def test_other_rename_errors_are_not_final_exists(tmp_path, monkeypatch):
     scores = tmp_path / "scores"
     records = stub_records(split="test")

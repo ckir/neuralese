@@ -369,6 +369,15 @@ def write_development(scores: Path, records: list[ScoreRecord], verdict: Message
     return development
 
 
+def _fsync(path: Path) -> None:
+    """Flush a file or a directory to disk."""
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def write_final_set(scores: Path, records: list[ScoreRecord], verdict: MessagesVerdict) -> Path:
     """Write the test-split records and the verdict as `scores/final/`, once.
 
@@ -383,12 +392,16 @@ def write_final_set(scores: Path, records: list[ScoreRecord], verdict: MessagesV
         for record in records:
             write_final(record, part)
         (part / VERDICT_FILE).write_text(_verdict_text(verdict))
+        for written in sorted(part.iterdir()):
+            _fsync(written)  # the rename must not outrun the data: a power cut leaves no empty `final/` files
+        _fsync(part)
         try:
             os.rename(part, final)
         except OSError as error:
-            if error.errno in (errno.EEXIST, errno.ENOTEMPTY):
+            if error.errno in (errno.EEXIST, errno.ENOTEMPTY, errno.ENOTDIR, errno.EISDIR):
                 raise FinalExistsError(f"{final} already exists; the final score is written once") from None
             raise
+        _fsync(scores)
     finally:
         shutil.rmtree(part, ignore_errors=True)
     return final
