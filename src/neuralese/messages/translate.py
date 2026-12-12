@@ -1,0 +1,285 @@
+"""The translator: belief matching of an agent message against human descriptions, decline cut-offs and the choice of T."""
+
+import json
+import os
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+import torch
+
+from neuralese import records
+from neuralese.messages.agents import AgentListener, Speaker, agent_beliefs
+from neuralese.messages.contexts import Context, key_generator, round_contexts
+from neuralese.messages.corpus import Round, build_inventory
+from neuralese.messages.items import agent_picks, item_scores, speaker_messages
+from neuralese.messages.listener import HumanListener, Vocabulary, beliefs
+from neuralese.messages.settings import Settings
+from neuralese.records import RecordError
+from neuralese.scoring.controls import random_direction_like, unrelated
+
+CHUNK = 256  # rows of rounds handled at a time: the human beliefs of 256 rounds over 742 descriptions are 18 MB
+CONDITIONS = ("far", "split", "close")
+DECIDING = ("split", "close")  # the conditions whose transfer scores decide T
+MEASURES = ("agree", "target")
+KINDS = ("real", "random_direction", "unrelated")
+
+
+@dataclass(frozen=True)
+class Match:
+    """`description` is None exactly when declined; `closeness` is the best mean divergence either way."""
+
+    description: str | None
+    closeness: float
+    declined: bool
+
+
+def divergence(p_agent: torch.Tensor, p_human: torch.Tensor) -> torch.Tensor:
+    """[N, V]: the mean over the K contexts of KL(agent || human) for each of V descriptions.
+
+    `p_agent` is [N, K, 3] and `p_human` [N, K, V, 3], both floored above zero. The sum
+    p log p - p log q is split so that no [N, K, V, 3] product is built; rows are taken 256 at a time.
+    """
+    n, k = p_agent.shape[:2]
+    parts = [p_agent.new_zeros(0, p_human.shape[2])]
+    for start in range(0, n, CHUNK):
+        agent, human = p_agent[start : start + CHUNK], p_human[start : start + CHUNK]
+        entropy = (agent * agent.log()).sum((1, 2))[:, None] / k
+        cross = torch.einsum("nkc,nkvc->nv", agent, human.log()) / k
+        parts.append(entropy - cross)
+    return torch.cat(parts)
+
+
+def best_matches(divergences: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """(values [N], indices [N]) of each row's least divergence; ties go to the lowest index, the most common description."""
+    values = divergences.min(dim=1).values
+    columns = torch.arange(divergences.shape[1])
+    indices = torch.where(divergences == values[:, None], columns, divergences.shape[1]).min(dim=1).values
+    return values, indices
+
+
+def youden_cutoff(real: torch.Tensor, controls: torch.Tensor) -> float:
+    """The cut-off tau maximising J(tau) = mean(real <= tau) - mean(controls <= tau).
+
+    The candidates are the sorted distinct values of both samples; ties go to the largest tau. A message
+    whose best divergence is greater than the cut-off is declined. Callers pass float64 tensors (a float32
+    0.2 is not 0.2). J is compared as an integer count, so a tie is exact.
+    """
+    if real.numel() == 0 or controls.numel() == 0:
+        raise ValueError("a cut-off needs real values and control values")
+    dtype = torch.promote_types(real.dtype, controls.dtype)
+    real, controls = real.flatten().to(dtype), controls.flatten().to(dtype)
+    if real.isnan().any() or controls.isnan().any():
+        raise ValueError("a cut-off cannot be set from NaN divergences")
+    candidates = torch.cat([real, controls]).unique()  # sorted, distinct
+    real_below = torch.searchsorted(real.sort().values, candidates, right=True)
+    controls_below = torch.searchsorted(controls.sort().values, candidates, right=True)
+    # J times the product of the two sample sizes, exactly
+    youden = real_below * controls.numel() - controls_below * real.numel()
+    best = int((youden == youden.max()).nonzero().max())
+    return float(candidates[best])
+
+
+def _check_vocabulary(listener: HumanListener, vocabulary: Vocabulary) -> None:
+    if getattr(listener, "vocabulary", vocabulary) != vocabulary:
+        raise ValueError("the listener's vocabulary is not the vocabulary given")
+
+
+@torch.inference_mode()
+def translate_vector(
+    vector: torch.Tensor,
+    contexts: list[Context],
+    cutoff: float,
+    agent_listener: AgentListener,
+    listener: HumanListener,
+    vocabulary: Vocabulary,
+    inventory: list[str],
+    *,
+    settings: Settings,
+) -> Match:
+    """The inventory description whose human beliefs over `contexts` are closest to the agent's, or a decline."""
+    if not inventory:
+        raise ValueError("the inventory is empty")
+    if not contexts:
+        raise ValueError("a translation needs at least one context")
+    _check_vocabulary(listener, vocabulary)
+    colours = torch.tensor([[context.colours for context in contexts]])
+    p_agent = agent_beliefs(agent_listener, vector[None], colours, floor=settings.probability_floor)
+    p_human = beliefs(listener, listener.encode_text(inventory), colours, floor=settings.probability_floor)
+    values, indices = best_matches(divergence(p_agent, p_human))
+    closeness = float(values[0])
+    declined = closeness > cutoff
+    return Match(None if declined else inventory[int(indices[0])], closeness, declined)
+
+
+def choose_threshold(table: list[dict], *, decline_limit: float) -> tuple[int, bool]:
+    """(T, feasible) from the calibration table.
+
+    A row is feasible when its declined share is at most `decline_limit` in every condition. Among the
+    feasible rows the T with the largest minimum of the four deciding scores (transfer agree and target,
+    split and close) wins, a tie going to the larger T. With no feasible row the T whose largest declined
+    share is smallest wins (a tie again to the larger T) and `feasible` is False.
+    """
+    if not table:
+        raise ValueError("the calibration table is empty")
+
+    def worst(entry: dict) -> float:
+        return max(entry["declined"][condition] for condition in CONDITIONS)
+
+    def minimum(entry: dict) -> float:
+        return min(entry["scores"][condition][measure] for condition in DECIDING for measure in MEASURES)
+
+    feasible = [entry for entry in table if worst(entry) <= decline_limit]
+    if feasible:
+        return max(feasible, key=lambda entry: (minimum(entry), entry["threshold"]))["threshold"], True
+    return min(table, key=lambda entry: (worst(entry), -entry["threshold"]))["threshold"], False
+
+
+def _share(mask: torch.Tensor) -> float:
+    return float(mask.to(torch.float64).mean())
+
+
+@torch.inference_mode()
+def calibrate(
+    dev_rounds: list[Round],
+    agents: dict[int, tuple[Speaker, AgentListener]],
+    listener: HumanListener,
+    vocabulary: Vocabulary,
+    half_a_rounds: list[Round],
+    train_rounds: list[Round],
+    *,
+    settings: Settings,
+) -> dict:
+    """Choose the inventory threshold T and the per-condition decline cut-offs on the development rounds.
+
+    `listener` is the translator's own (half A) listener: it makes the human beliefs for matching and the human
+    picks of the deciding scores. `half_a_rounds` feed the inventories; `train_rounds` (both halves) are for
+    the direct baseline's neighbour count, which the next task adds. Each development round's contexts are
+    generated once and reused for every T, seed and kind of vector, and so are its human beliefs: the
+    inventories of the grid are prefixes of the smallest one, so the beliefs over the smallest are computed
+    once and the other inventories read the leading columns.
+
+    Returns {"threshold", "inventory", "cutoffs": {far, split, close}, "feasible", "table"}; `table` has one row
+    per T with its inventory size, cut-offs, declined shares, control acceptance rates and development scores.
+    """
+    _check_vocabulary(listener, vocabulary)
+    if not agents:
+        raise ValueError("calibration needs at least one agent seed")
+    seeds = sorted(agents)
+    floor = settings.probability_floor
+    grid = list(dict.fromkeys(settings.inventory_grid))
+    inventories = {t: build_inventory(half_a_rounds, t) for t in grid}
+    longest = inventories[min(grid)]
+    for t, inventory in inventories.items():
+        if not inventory:
+            raise ValueError(f"no description is used at least {t} times in the half-A rounds")
+        if inventory != longest[: len(inventory)]:
+            raise ValueError(f"the inventory at T={t} is not a prefix of the inventory at T={min(grid)}")
+    rows_of = {c: torch.tensor([i for i, r in enumerate(dev_rounds) if r.condition == c]) for c in CONDITIONS}
+    for condition, rows in rows_of.items():
+        if len(rows) < 2:
+            raise ValueError(f"calibration needs at least two development rounds in {condition}, found {len(rows)}")
+
+    translate_contexts = [round_contexts(r, "translate", settings=settings) for r in dev_rounds]
+    transfer_contexts = [round_contexts(r, "transfer", settings=settings) for r in dev_rounds]
+    colours = torch.tensor([[context.colours for context in row] for row in translate_contexts])
+
+    vectors: dict[int, dict[str, torch.Tensor]] = {}
+    picks: dict[int, torch.Tensor] = {}
+    for seed in seeds:
+        speaker, agent_listener = agents[seed]
+        real = speaker_messages(speaker, dev_rounds)
+        controls = {"random_direction": torch.zeros_like(real), "unrelated": torch.zeros_like(real)}
+        for condition, rows in rows_of.items():
+            generator = key_generator(f"random-direction:{seed}:{condition}")
+            controls["random_direction"][rows] = random_direction_like(real[rows], generator=generator)
+            generator = key_generator(f"unrelated:{seed}:{condition}")
+            controls["unrelated"][rows] = unrelated(real[rows], generator=generator)
+        vectors[seed] = {"real": real, **controls}
+        picks[seed] = agent_picks(agent_listener, real, transfer_contexts)
+
+    count = len(dev_rounds)
+    best = {t: {s: {kind: torch.empty(count) for kind in KINDS} for s in seeds} for t in grid}
+    chosen = {t: {s: torch.empty(count, dtype=torch.long) for s in seeds} for t in grid}
+    text = listener.encode_text(longest)
+    for start in range(0, count, CHUNK):
+        part = slice(start, start + CHUNK)
+        p_human = beliefs(listener, text, colours[part], floor=floor)  # once per chunk, whatever the seeds, kinds and T
+        for seed in seeds:
+            for kind in KINDS:
+                p_agent = agent_beliefs(agents[seed][1], vectors[seed][kind][part], colours[part], floor=floor)
+                divergences = divergence(p_agent, p_human)
+                for t in grid:
+                    values, indices = best_matches(divergences[:, : len(inventories[t])])
+                    best[t][seed][kind][part] = values
+                    if kind == "real":
+                        chosen[t][seed][part] = indices
+
+    table = []
+    for t in grid:
+        cutoffs, declined = {}, {}
+        accepted = {"random_direction": {}, "unrelated": {}}
+        for condition, rows in rows_of.items():
+            pooled = {kind: torch.cat([best[t][s][kind][rows] for s in seeds]).to(torch.float64) for kind in KINDS}
+            cutoff = youden_cutoff(pooled["real"], torch.cat([pooled["random_direction"], pooled["unrelated"]]))
+            cutoffs[condition] = cutoff
+            declined[condition] = _share(pooled["real"] > cutoff)
+            for kind in accepted:
+                accepted[kind][condition] = _share(pooled[kind] <= cutoff)
+        round_cutoff = torch.tensor([cutoffs[r.condition] for r in dev_rounds], dtype=torch.float64)
+        found = {c: {m: [] for m in MEASURES} for c in CONDITIONS}
+        for seed in seeds:
+            refused = (best[t][seed]["real"].to(torch.float64) > round_cutoff).tolist()
+            english = [
+                None if no else inventories[t][index] for no, index in zip(refused, chosen[t][seed].tolist())
+            ]
+            scored = item_scores(english, picks[seed], transfer_contexts, listener, vocabulary)
+            for condition, rows in rows_of.items():
+                for measure in MEASURES:
+                    found[condition][measure].append(scored[measure][rows])
+        scores = {
+            c: {m: float(torch.cat(found[c][m]).mean()) for m in MEASURES} for c in CONDITIONS
+        }
+        table.append(
+            {
+                "threshold": t,
+                "inventory_size": len(inventories[t]),
+                "cutoffs": cutoffs,
+                "declined": declined,
+                "accepted": accepted,
+                "scores": scores,
+            }
+        )
+    threshold, feasible = choose_threshold(table, decline_limit=settings.decline_limit)
+    row = next(entry for entry in table if entry["threshold"] == threshold)
+    return {
+        "threshold": threshold,
+        "inventory": inventories[threshold],
+        "cutoffs": row["cutoffs"],
+        "feasible": feasible,
+        "table": table,
+    }
+
+
+def save_translator(path: Path, result: dict, record: records.StoredRecord) -> None:
+    """Write the calibration result to a temporary file beside `path`, move it into place, then write its record.
+
+    A record left by an earlier run is removed first, so a run killed between the two writes leaves a result with no record.
+    """
+    partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        partial.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+        path.with_name(path.name + ".record.json").unlink(missing_ok=True)
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
+    records.write_record(path, record)
+
+
+def load_translator(path: Path, expected: records.StoredRecord, *, remedy: str) -> dict:
+    """Check the stored record first, then read the calibration result."""
+    records.check_record(path, expected, remedy=remedy)
+    try:
+        return json.loads(path.read_text())
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise RecordError(f"{path}: the calibration result is unreadable ({error}). Run: {remedy}") from error

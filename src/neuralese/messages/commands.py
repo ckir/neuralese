@@ -12,12 +12,13 @@ from pathlib import Path
 from neuralese import fetch, pins, records
 from neuralese.fetch import FetchError
 from neuralese.messages import gates
-from neuralese.messages.agents import agent_success, save_agents, train_agents
+from neuralese.messages.agents import agent_success, load_agents, save_agents, train_agents
 from neuralese.messages.contexts import ContextError
 from neuralese.messages.corpus import CorpusLayoutError, build_inventory, load_corpus, split_rounds
-from neuralese.messages.listener import save_listener, train_listener
+from neuralese.messages.listener import load_listener, save_listener, train_listener
 from neuralese.messages.settings import Settings
-from neuralese.provenance import code_version
+from neuralese.messages.translate import calibrate, save_translator
+from neuralese.provenance import code_version, sha256_file
 from neuralese.records import RecordError
 from neuralese.scoring.record import FinalExistsError
 
@@ -60,6 +61,32 @@ def agent_record(seed: int) -> records.StoredRecord:
         number_format="float32",
         code_version=code_version(),
         inputs={"corpus_sha256": pins.CORPUS_SHA256},
+    )
+
+
+def _digest(path: Path, step: str) -> str:
+    """The SHA-256 of an upstream part, or the stored-record error naming the step that makes it."""
+    if not path.is_file():
+        raise RecordError(f"{path} is missing. Run: {TRAIN_COMMAND} --step {step}")
+    return sha256_file(path)
+
+
+def translator_record(root: Path) -> records.StoredRecord:
+    """What translator.json must have been made from, with the hashes of the upstream files taken from `root` now."""
+    seeds = current_settings().agent_seeds
+    return records.StoredRecord(
+        part_type="translator",
+        role="translator",
+        split="development",
+        seed=None,
+        number_format="float32",
+        code_version=code_version(),
+        inputs={
+            "corpus_sha256": pins.CORPUS_SHA256,
+            "train_half": "A",
+            "listener_sha256": _digest(root / "listener-translator.pt", "listeners"),
+            "agents_sha256": ",".join(_digest(root / f"agents-seed{seed}.pt", "agents") for seed in seeds),
+        },
     )
 
 
@@ -203,6 +230,42 @@ def _train_agents(root: Path) -> int:
     return 0
 
 
+def _train_translator(root: Path) -> int:
+    settings = current_settings()
+    corpus = load_corpus(corpus_path())
+    training = split_rounds(corpus, "train")
+    half_a = split_rounds(corpus, "train", half="A")
+    development = split_rounds(corpus, "development")
+    # Load and check every upstream part first: a part from another half or seed stops the step before anything changes.
+    listener, vocabulary = load_listener(
+        root / "listener-translator.pt",
+        listener_record("translator's listener", settings.translator_listener_seed, "A"),
+        settings=settings,
+        remedy=f"{TRAIN_COMMAND} --step listeners",
+    )
+    agents = {
+        seed: load_agents(
+            root / f"agents-seed{seed}.pt", agent_record(seed), settings=settings, remedy=f"{TRAIN_COMMAND} --step agents"
+        )
+        for seed in settings.agent_seeds
+    }
+    record = translator_record(root)
+    _invalidate(root, "translator")
+    for name in ("translator.json", "translator.json.record.json"):
+        (root / name).unlink(missing_ok=True)  # a killed run leaves no result from an earlier one
+    result = calibrate(development, agents, listener, vocabulary, half_a, training, settings=settings)
+    save_translator(root / "translator.json", result, record)
+    cutoffs = ", ".join(f"{name} {value:.3f}" for name, value in result["cutoffs"].items())
+    print(f"translator written: T={result['threshold']} ({len(result['inventory'])} descriptions), cut-offs {cutoffs}")
+    if not result["feasible"]:
+        print(
+            f"no inventory threshold keeps the declined share within {settings.decline_limit:.0%} in every condition;"
+            f" T={result['threshold']} has the smallest worst declined share. Report to the owner.",
+            file=sys.stderr,
+        )
+    return 0
+
+
 def _run_step(root: Path, step: str) -> int:
     refusal = _refusal(root, step)
     if refusal is not None:
@@ -212,7 +275,7 @@ def _run_step(root: Path, step: str) -> int:
         return _train_listeners(root)
     if step == "agents":
         return _train_agents(root)
-    raise NotImplementedError(f"the {step} step is built in a later task")
+    return _train_translator(root)
 
 
 @_boundary

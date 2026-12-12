@@ -1,16 +1,20 @@
 import dataclasses
 import json
+import shutil
 from pathlib import Path
 
 import pytest
+import torch
 
 from neuralese import cli, pins, records
 from neuralese.fetch import FetchError
 from neuralese.messages import commands
-from neuralese.messages.agents import load_agents
+from neuralese.messages.agents import AgentListener, Speaker, load_agents
 from neuralese.messages.contexts import ContextError
 from neuralese.messages.corpus import CorpusLayoutError, build_inventory, half_of, load_corpus, split_rounds
-from neuralese.provenance import code_version
+from neuralese.messages.listener import HumanListener, load_listener
+from neuralese.messages.translate import load_translator
+from neuralese.provenance import code_version, sha256_file
 from neuralese.records import RecordError
 from neuralese.scoring.record import FinalExistsError
 from neuralese.scoring.splits import split_of
@@ -191,12 +195,14 @@ def test_failure_message_format(setup, monkeypatch, capsys):
     )
 
 
-def test_all_runs_listeners_then_agents_then_reaches_the_unbuilt_translator(setup):
-    with pytest.raises(NotImplementedError):  # listeners and agents both ran and passed first
-        train(setup, "all")
+def test_all_runs_listeners_then_agents_then_the_translator(setup, monkeypatch):
+    canned = canned_calibration()
+    monkeypatch.setattr(commands, "calibrate", lambda *args, **kwargs: canned)
+    assert train(setup, "all") == 0  # listeners, agents and translator ran in order, each passing its gate first
     assert gates_of(setup)["yardstick"]["scoring"]["passed"] is True
     assert gates_of(setup)["agents"]["passed"] is True
     assert (setup / "messages" / "agents-seed2.pt").is_file()
+    assert json.loads((setup / "messages" / "translator.json").read_text()) == canned
 
 
 def test_translator_needs_the_agents_gate_too(setup, capsys):
@@ -212,8 +218,11 @@ def test_translator_needs_the_agents_gate_too(setup, capsys):
     (setup / "messages" / "gates.json").write_text(
         json.dumps({**gates_of(setup), "agents": {"passed": True}})
     )
-    with pytest.raises(NotImplementedError):
-        train(setup, "translator")
+    capsys.readouterr()
+    assert train(setup, "translator") == 3  # both gates read as passed, but no agent was ever trained
+    err = capsys.readouterr().err
+    assert "agents-seed0.pt" in err and err.rstrip().endswith("Run: neuralese messages train --step agents")
+    assert len(err.splitlines()) == 1
 
 
 def test_train_agents_step_needs_a_passed_yardstick(setup, capsys):
@@ -404,3 +413,275 @@ def test_a_run_without_development_scores_succeeds(setup):
     assert not (setup / "messages" / "scores").exists()
     assert train(setup) == 0
     assert train(setup) == 0
+
+
+# --- the translator step -----------------------------------------------------------------------------
+
+
+def canned_calibration() -> dict:
+    return {
+        "threshold": 2,
+        "inventory": ["red", "blue"],
+        "cutoffs": {"far": 0.25, "split": 0.5, "close": 0.75},
+        "feasible": True,
+        "table": [{"threshold": 2, "declined": {"far": 0.0, "split": 0.5, "close": 0.25}}],
+    }
+
+
+@pytest.fixture(scope="module")
+def trained_root(tmp_path_factory):
+    """A directory with the corpus and the listeners and agents trained on it, made once."""
+    base = tmp_path_factory.mktemp("trained")
+    corpus = write_corpus(base / "corpus.csv", games_per_part=4)
+    patch = pytest.MonkeyPatch()
+    patch.setattr(commands, "current_settings", lambda: TINY)
+    patch.setattr(commands, "corpus_path", lambda: corpus)
+    try:
+        for step in ("listeners", "agents"):
+            assert train(base / "artifacts", step) == 0
+    finally:
+        patch.undo()
+    return base
+
+
+def copy_of(source: Path, destination: Path, monkeypatch) -> Path:
+    """A private copy of the trained artifacts, with the settings and the corpus patched in."""
+    shutil.copytree(source / "artifacts", destination / "artifacts")
+    monkeypatch.setattr(commands, "current_settings", lambda: TINY)
+    monkeypatch.setattr(commands, "corpus_path", lambda: source / "corpus.csv")
+    return destination / "artifacts"
+
+
+@pytest.fixture
+def ready(trained_root, tmp_path, monkeypatch):
+    return copy_of(trained_root, tmp_path, monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def translated(trained_root, tmp_path_factory):
+    """The translator step run for real, once, on a copy of the trained artifacts."""
+    destination = tmp_path_factory.mktemp("translated")
+    patch = pytest.MonkeyPatch()
+    try:
+        artifacts = copy_of(trained_root, destination, patch)
+        assert train(artifacts, "translator") == 0
+    finally:
+        patch.undo()
+    return destination
+
+
+def test_translator_step_needs_both_gates(tmp_path, monkeypatch, trained_root, capsys):
+    artifacts = copy_of(trained_root, tmp_path, monkeypatch)
+    root = artifacts / "messages"
+    calls = []
+    monkeypatch.setattr(commands, "calibrate", lambda *args, **kwargs: calls.append(1) or canned_calibration())
+    stale = root / "scores" / "development"
+    stale.mkdir(parents=True)
+    (stale / "x.json").write_text("{}")
+    good = gates_of(artifacts)
+    for gates, named in (
+        ({**good, "agents": {"passed": False}}, "agents"),
+        ({"agents": good["agents"]}, "yardstick"),
+        ({**good, "yardstick": {"scoring": {"passed": False}}}, "yardstick"),
+        ({"yardstick": good["yardstick"]}, "agents"),
+    ):
+        (root / "gates.json").write_text(json.dumps(gates))
+        capsys.readouterr()
+        assert train(artifacts, "translator") == 3
+        err = capsys.readouterr().err
+        assert len(err.splitlines()) == 1 and named in err and "translator refused" in err
+        assert not (root / "translator.json").exists()
+        assert (stale / "x.json").exists()  # a refusal changes nothing
+    assert calls == []
+    (root / "gates.json").write_text(json.dumps(good))
+    assert train(artifacts, "translator") == 0
+    assert calls == [1] and (root / "translator.json").is_file()
+
+
+def test_the_translator_step_hands_calibrate_the_translators_own_parts(ready, monkeypatch):
+    corpus = load_corpus(commands.corpus_path())
+    seen = {}
+
+    def spy(dev_rounds, agents, listener, vocabulary, half_a_rounds, train_rounds, *, settings):
+        seen.update(
+            dev=dev_rounds, agents=agents, listener=listener, vocabulary=vocabulary, half_a=half_a_rounds,
+            train=train_rounds, settings=settings,
+        )
+        return canned_calibration()
+
+    monkeypatch.setattr(commands, "calibrate", spy)
+    assert train(ready, "translator") == 0
+    root = ready / "messages"
+    assert seen["dev"] == split_rounds(corpus, "development")
+    assert seen["half_a"] == split_rounds(corpus, "train", half="A")
+    assert seen["train"] == split_rounds(corpus, "train")  # both halves: they feed the direct baseline of the next task
+    assert {half_of(r.game) for r in seen["train"]} == {"A", "B"} and {half_of(r.game) for r in seen["half_a"]} == {"A"}
+    assert seen["settings"] == TINY
+    assert sorted(seen["agents"]) == [0, 1, 2]
+    for seed, (speaker, listener) in seen["agents"].items():
+        assert isinstance(speaker, Speaker) and isinstance(listener, AgentListener)
+        again = load_agents(
+            root / f"agents-seed{seed}.pt", commands.agent_record(seed), settings=TINY, remedy="x"
+        )[1]
+        assert all(torch.equal(a, b) for a, b in zip(listener.state_dict().values(), again.state_dict().values()))
+    translators, vocabulary = load_listener(
+        root / "listener-translator.pt", commands.listener_record("translator's listener", 10, "A"), settings=TINY, remedy="x"
+    )
+    assert isinstance(seen["listener"], HumanListener) and seen["vocabulary"] == vocabulary
+    assert torch.equal(seen["listener"].encode_text(["red"]), translators.encode_text(["red"]))  # not the scoring listener
+    scoring, _ = load_listener(
+        root / "listener-scoring.pt", commands.listener_record("scoring listener", 20, "B"), settings=TINY, remedy="x"
+    )
+    assert not torch.equal(seen["listener"].encode_text(["red"]), scoring.encode_text(["red"]))
+
+
+def test_translator_json_has_a_record(translated, trained_root):
+    root = translated / "artifacts" / "messages"
+    stored = json.loads((root / "translator.json.record.json").read_text())
+    agents = ",".join(sha256_file(root / f"agents-seed{seed}.pt") for seed in (0, 1, 2))
+    assert stored == {
+        "part_type": "translator",
+        "role": "translator",
+        "split": "development",
+        "seed": None,
+        "number_format": "float32",
+        "code_version": code_version(),
+        "inputs": {
+            "corpus_sha256": pins.CORPUS_SHA256,
+            "train_half": "A",
+            "listener_sha256": sha256_file(root / "listener-translator.pt"),
+            "agents_sha256": agents,
+        },
+    }
+    assert len(agents.split(",")) == 3
+    assert sha256_file(root / "listener-translator.pt") not in agents
+    result = json.loads((root / "translator.json").read_text())
+    assert set(result) == {"threshold", "inventory", "cutoffs", "feasible", "table"}  # no direct_k before the next task
+    assert result["threshold"] in TINY.inventory_grid
+    half_a = split_rounds(load_corpus(trained_root / "corpus.csv"), "train", half="A")
+    assert result["inventory"] == build_inventory(half_a, result["threshold"])
+    expected = commands.translator_record(root)
+    assert load_translator(root / "translator.json", expected, remedy="x") == result
+    assert not list(root.glob(".*.tmp"))
+
+
+def test_the_translator_step_prints_its_choice(trained_root, tmp_path, monkeypatch, capsys):
+    artifacts = copy_of(trained_root, tmp_path, monkeypatch)
+    monkeypatch.setattr(commands, "calibrate", lambda *args, **kwargs: canned_calibration())
+    capsys.readouterr()
+    assert train(artifacts, "translator") == 0
+    captured = capsys.readouterr()
+    assert "translator" in captured.out and "T=2" in captured.out and "2 descriptions" in captured.out
+    assert captured.err == ""
+    infeasible = {**canned_calibration(), "feasible": False}
+    monkeypatch.setattr(commands, "calibrate", lambda *args, **kwargs: infeasible)
+    assert train(artifacts, "translator") == 0
+    captured = capsys.readouterr()
+    assert "decline" in captured.err and len(captured.err.splitlines()) == 1
+
+
+def test_translator_json_from_another_listener_is_refused(translated, tmp_path, monkeypatch):
+    artifacts = copy_of(translated, tmp_path, monkeypatch)
+    root = artifacts / "messages"
+    expected = commands.translator_record(root)
+    load_translator(root / "translator.json", expected, remedy="x")  # fine as it stands
+    shutil.copy(root / "listener-scoring.pt", root / "listener-translator.pt")  # a listener from the other half
+    with pytest.raises(RecordError, match=r"inputs\.listener_sha256"):
+        load_translator(root / "translator.json", commands.translator_record(root), remedy="x")
+
+
+def test_translator_json_from_other_agents_is_refused(translated, tmp_path, monkeypatch):
+    artifacts = copy_of(translated, tmp_path, monkeypatch)
+    root = artifacts / "messages"
+    shutil.copy(root / "agents-seed0.pt", root / "agents-seed1.pt")
+    with pytest.raises(RecordError, match=r"inputs\.agents_sha256"):
+        load_translator(root / "translator.json", commands.translator_record(root), remedy="x")
+
+
+def test_translator_json_without_its_record_or_with_another_part_type_is_refused(translated, tmp_path, monkeypatch):
+    artifacts = copy_of(translated, tmp_path, monkeypatch)
+    root = artifacts / "messages"
+    expected = commands.translator_record(root)
+    (root / "translator.json.record.json").unlink()
+    with pytest.raises(RecordError, match="no stored record"):
+        load_translator(root / "translator.json", expected, remedy="x")
+    (root / "translator.json").unlink()
+    with pytest.raises(RecordError, match="missing"):
+        load_translator(root / "translator.json", expected, remedy="x")
+
+
+def test_translator_step_with_a_part_from_the_other_half_stops_before_changing_anything(ready, monkeypatch, capsys):
+    root = ready / "messages"
+    monkeypatch.setattr(commands, "calibrate", lambda *args, **kwargs: canned_calibration())
+    assert train(ready, "translator") == 0
+    first = (root / "translator.json").read_text()
+    stale = root / "scores" / "development"
+    stale.mkdir(parents=True)
+    (stale / "x.json").write_text("{}")
+    path = root / "listener-translator.pt.record.json"
+    stored = json.loads(path.read_text())
+    stored["inputs"]["train_half"] = "B"
+    path.write_text(json.dumps(stored))
+    capsys.readouterr()
+    assert train(ready, "translator") == 3
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1 and "train_half" in err and "listener-translator.pt" in err
+    assert err.rstrip().endswith("Run: neuralese messages train --step listeners")
+    assert (stale / "x.json").exists() and (root / "translator.json").read_text() == first
+
+
+def test_translator_step_with_a_missing_agent_names_the_agents_step(ready, monkeypatch, capsys):
+    (ready / "messages" / "agents-seed1.pt.record.json").unlink()
+    monkeypatch.setattr(commands, "calibrate", lambda *args, **kwargs: canned_calibration())
+    assert train(ready, "translator") == 3
+    err = capsys.readouterr().err
+    assert "agents-seed1.pt" in err and "no stored record" in err and err.rstrip().endswith("--step agents")
+
+
+def test_translator_step_removes_stale_scores_and_the_old_translator_before_calibrating(ready, monkeypatch):
+    root = ready / "messages"
+    (root / "scores" / "development").mkdir(parents=True)
+    (root / "scores" / "development" / "x.json").write_text("{}")
+    (root / "scores" / "final").mkdir(parents=True)
+    (root / "scores" / "final" / "y.json").write_text("{}")
+    (root / "translator.json").write_text("{}")
+    (root / "translator.json.record.json").write_text("{}")
+    gates_before = gates_of(ready)
+
+    def killed(*args, **kwargs):
+        raise RuntimeError("killed")
+
+    monkeypatch.setattr(commands, "calibrate", killed)
+    with pytest.raises(RuntimeError, match="killed"):
+        train(ready, "translator")
+    assert not (root / "scores" / "development").exists()
+    assert not (root / "translator.json").exists() and not (root / "translator.json.record.json").exists()
+    assert (root / "scores" / "final" / "y.json").read_text() == "{}"
+    assert gates_of(ready) == gates_before  # the translator has no gate of its own
+    assert not list(root.glob(".*.tmp"))
+
+
+def test_translator_json_is_replaced_atomically_and_its_record_comes_last(ready, monkeypatch):
+    root = ready / "messages"
+    monkeypatch.setattr(commands, "calibrate", lambda *args, **kwargs: canned_calibration())
+    replaced, order = [], []
+    real_replace, real_write = commands.os.replace, commands.records.write_record
+
+    def spy_replace(source, target):
+        if Path(target).name == "translator.json":
+            replaced.append(Path(source).parent == Path(target).parent)
+            order.append(("json", (root / "translator.json.record.json").exists()))
+        return real_replace(source, target)
+
+    def spy_write(artifact, record):
+        if Path(artifact).name == "translator.json":
+            order.append(("record", (root / "translator.json").exists()))
+        return real_write(artifact, record)
+
+    monkeypatch.setattr(commands.os, "replace", spy_replace)
+    monkeypatch.setattr(commands.records, "write_record", spy_write)
+    assert train(ready, "translator") == 0
+    assert replaced == [True]  # a temporary file in the same folder, moved into place
+    assert order == [("json", False), ("record", True)]  # no old record beside the new file; the record is written after it
+    assert not list(root.glob(".*.tmp"))
+    assert json.loads((root / "translator.json").read_text()) == canned_calibration()
