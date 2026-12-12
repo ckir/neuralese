@@ -150,6 +150,68 @@ def choose_direct_k(scores: dict[int, dict]) -> int:
     return max(sorted(scores), key=lambda k: (minimum(k), -k))
 
 
+def condition_rows(rounds: list[Round]) -> dict[str, torch.Tensor]:
+    """{condition: the indices of that condition's rounds, in corpus order}."""
+    return {c: torch.tensor([i for i, r in enumerate(rounds) if r.condition == c]) for c in CONDITIONS}
+
+
+@torch.inference_mode()
+def seed_vectors(
+    speaker: Speaker, rounds: list[Round], seed: int, rows_of: dict[str, torch.Tensor]
+) -> dict[str, torch.Tensor]:
+    """{"real", "random_direction", "unrelated"}: the seed's real message for each round and its two controls.
+
+    The controls are made condition by condition over that condition's rounds in corpus order (`rows_of`, from
+    `condition_rows`), with generators keyed `random-direction:{seed}:{condition}` and `unrelated:{seed}:{condition}`.
+    """
+    real = speaker_messages(speaker, rounds)
+    controls = {"random_direction": torch.zeros_like(real), "unrelated": torch.zeros_like(real)}
+    for condition, rows in rows_of.items():
+        generator = key_generator(f"random-direction:{seed}:{condition}")
+        controls["random_direction"][rows] = random_direction_like(real[rows], generator=generator)
+        generator = key_generator(f"unrelated:{seed}:{condition}")
+        controls["unrelated"][rows] = unrelated(real[rows], generator=generator)
+    return {"real": real, **controls}
+
+
+@torch.inference_mode()
+def match_chunks(
+    listener: HumanListener,
+    text: torch.Tensor,
+    agents: dict[int, tuple[Speaker, AgentListener]],
+    vectors: dict[int, dict[str, torch.Tensor]],
+    colours: torch.Tensor,
+    sizes: dict,
+    *,
+    floor: float,
+) -> tuple[dict, dict]:
+    """Belief matching of every seed's every kind of vector, CHUNK rounds at a time.
+
+    `text` holds the description vectors of the longest inventory; `sizes` maps a key to the number of leading
+    descriptions that key's inventory has. Returns (best, chosen): `best[key][seed][kind]` is each round's least
+    divergence over the key's descriptions ([N], float32) and `chosen[key][seed][kind]` the index of the
+    description that gives it ([N], long; the lowest index among equal divergences). The human beliefs of a chunk are computed once,
+    whatever the seeds, kinds and keys. Calibration and scoring both match through this function, so a vector
+    close to a cut-off is on the same side of it in both.
+    """
+    seeds = sorted(agents)
+    count = len(colours)
+    best = {key: {s: {kind: torch.empty(count) for kind in KINDS} for s in seeds} for key in sizes}
+    chosen = {key: {s: {kind: torch.empty(count, dtype=torch.long) for kind in KINDS} for s in seeds} for key in sizes}
+    for start in range(0, count, CHUNK):
+        part = slice(start, start + CHUNK)
+        p_human = beliefs(listener, text, colours[part], floor=floor)  # once per chunk, whatever the seeds, kinds and keys
+        for seed in seeds:
+            for kind in KINDS:
+                p_agent = agent_beliefs(agents[seed][1], vectors[seed][kind][part], colours[part], floor=floor)
+                divergences = divergence(p_agent, p_human)
+                for key, size in sizes.items():
+                    values, indices = best_matches(divergences[:, :size])
+                    best[key][seed][kind][part] = values
+                    chosen[key][seed][kind][part] = indices
+    return best, chosen
+
+
 def _share(mask: torch.Tensor) -> float:
     return float(mask.to(torch.float64).mean())
 
@@ -227,7 +289,7 @@ def calibrate(
             raise ValueError(f"no description is used at least {t} times in the half-A rounds")
         if inventory != longest[: len(inventory)]:
             raise ValueError(f"the inventory at T={t} is not a prefix of the inventory at T={min(grid)}")
-    rows_of = {c: torch.tensor([i for i, r in enumerate(dev_rounds) if r.condition == c]) for c in CONDITIONS}
+    rows_of = condition_rows(dev_rounds)
     for condition, rows in rows_of.items():
         if len(rows) < 2:
             raise ValueError(f"calibration needs at least two development rounds in {condition}, found {len(rows)}")
@@ -240,32 +302,14 @@ def calibrate(
     picks: dict[int, torch.Tensor] = {}
     for seed in seeds:
         speaker, agent_listener = agents[seed]
-        real = speaker_messages(speaker, dev_rounds)
-        controls = {"random_direction": torch.zeros_like(real), "unrelated": torch.zeros_like(real)}
-        for condition, rows in rows_of.items():
-            generator = key_generator(f"random-direction:{seed}:{condition}")
-            controls["random_direction"][rows] = random_direction_like(real[rows], generator=generator)
-            generator = key_generator(f"unrelated:{seed}:{condition}")
-            controls["unrelated"][rows] = unrelated(real[rows], generator=generator)
-        vectors[seed] = {"real": real, **controls}
+        vectors[seed] = seed_vectors(speaker, dev_rounds, seed, rows_of)
+        real = vectors[seed]["real"]
         picks[seed] = agent_picks(agent_listener, real, transfer_contexts)
 
-    count = len(dev_rounds)
-    best = {t: {s: {kind: torch.empty(count) for kind in KINDS} for s in seeds} for t in grid}
-    chosen = {t: {s: torch.empty(count, dtype=torch.long) for s in seeds} for t in grid}
     text = listener.encode_text(longest)
-    for start in range(0, count, CHUNK):
-        part = slice(start, start + CHUNK)
-        p_human = beliefs(listener, text, colours[part], floor=floor)  # once per chunk, whatever the seeds, kinds and T
-        for seed in seeds:
-            for kind in KINDS:
-                p_agent = agent_beliefs(agents[seed][1], vectors[seed][kind][part], colours[part], floor=floor)
-                divergences = divergence(p_agent, p_human)
-                for t in grid:
-                    values, indices = best_matches(divergences[:, : len(inventories[t])])
-                    best[t][seed][kind][part] = values
-                    if kind == "real":
-                        chosen[t][seed][part] = indices
+    best, chosen = match_chunks(
+        listener, text, agents, vectors, colours, {t: len(inventories[t]) for t in grid}, floor=floor
+    )
 
     table = []
     for t in grid:
@@ -283,7 +327,7 @@ def calibrate(
         for seed in seeds:
             refused = (best[t][seed]["real"].to(torch.float64) > round_cutoff).tolist()
             english = [
-                None if no else inventories[t][index] for no, index in zip(refused, chosen[t][seed].tolist())
+                None if no else inventories[t][index] for no, index in zip(refused, chosen[t][seed]["real"].tolist())
             ]
             found.append(item_scores(english, picks[seed], transfer_contexts, listener, vocabulary))
         scores = _mean_scores(found, rows_of)

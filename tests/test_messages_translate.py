@@ -506,3 +506,58 @@ def test_calibrate_matches_a_round_by_round_recomputation(calibrated, trained):
                 target += scored["target"].tolist()
             assert entry["scores"][condition]["agree"] == pytest.approx(sum(agree) / len(agree), abs=1e-6)
             assert entry["scores"][condition]["target"] == pytest.approx(sum(target) / len(target), abs=1e-6)
+
+
+# --- the pieces calibrate shares with scoring ---------------------------------------------------------
+
+
+def test_condition_rows_are_the_rounds_of_each_condition_in_corpus_order():
+    rounds = hand_rounds(10)
+    rows = translate.condition_rows(rounds)
+    assert list(rows) == list(CONDITIONS)
+    for condition in CONDITIONS:
+        assert rows[condition].tolist() == [i for i, r in enumerate(rounds) if r.condition == condition]
+
+
+def test_seed_vectors_are_the_real_messages_and_the_two_controls_keyed_by_seed_and_condition():
+    rounds = hand_rounds(12)
+    speaker = Speaker(SETTINGS)
+    torch.manual_seed(5)
+    rows_of = translate.condition_rows(rounds)
+    made = translate.seed_vectors(speaker, rounds, 2, rows_of)
+    real = speaker_messages(speaker, rounds)
+    assert list(made) == ["real", "random_direction", "unrelated"]
+    assert torch.equal(made["real"], real)
+    for condition, rows in rows_of.items():
+        direction = random_direction_like(real[rows], generator=key_generator(f"random-direction:2:{condition}"))
+        assert torch.equal(made["random_direction"][rows], direction)
+        assert torch.equal(made["unrelated"][rows], unrelated(real[rows], generator=key_generator(f"unrelated:2:{condition}")))
+
+
+def test_match_chunks_equals_the_plain_computation_for_every_prefix_and_chunk():
+    torch.manual_seed(6)
+    settings = replace(SETTINGS, inventory_grid=(1, 2))
+    rounds = hand_rounds(300)  # two chunks of rows: 256 and 44
+    inventory = ["red", "blue", "not red", "green", "red red"]
+    vocabulary = Vocabulary.build(inventory * 2, 1)
+    listener = HumanListener(vocabulary, settings)
+    agents = {seed: (Speaker(settings), AgentListener(settings)) for seed in (0, 1)}
+    rows_of = translate.condition_rows(rounds)
+    vectors = {seed: translate.seed_vectors(agents[seed][0], rounds, seed, rows_of) for seed in agents}
+    colours = torch.tensor([[context.colours for context in [Context(r.colours, r.target)] * 2] for r in rounds])
+    text = listener.encode_text(inventory)
+    best, chosen = translate.match_chunks(
+        listener, text, agents, vectors, colours, {"short": 3, "long": 5}, floor=settings.probability_floor
+    )
+    assert set(best) == set(chosen) == {"short", "long"}
+    for key, size in (("short", 3), ("long", 5)):
+        for seed in agents:
+            for kind in translate.KINDS:
+                assert best[key][seed][kind].shape == chosen[key][seed][kind].shape == (300,)
+                for start in range(0, 300, translate.CHUNK):
+                    part = slice(start, start + translate.CHUNK)
+                    p_human = beliefs(listener, text, colours[part], floor=settings.probability_floor)
+                    p_agent = agent_beliefs(agents[seed][1], vectors[seed][kind][part], colours[part], floor=settings.probability_floor)
+                    values, indices = translate.best_matches(translate.divergence(p_agent, p_human)[:, :size])
+                    assert torch.equal(best[key][seed][kind][part], values)
+                    assert torch.equal(chosen[key][seed][kind][part], indices)
