@@ -1,7 +1,10 @@
 """Keyed random generators and generated contexts: a target colour with two distractors."""
 
 import hashlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import cache
 
 import torch
 
@@ -25,6 +28,28 @@ def key_generator(key: str) -> torch.Generator:
     return torch.Generator().manual_seed(int(hashlib.sha256(key.encode()).hexdigest()[:16], 16))
 
 
+# `to_lab`'s matmul is not batch-size invariant in the last bit; the table was verified exact only against batches of this size.
+_TABLE_BATCH = 256
+
+
+@cache
+def _candidate_lab() -> torch.Tensor:
+    """`to_lab` of every candidate (hue, saturation, 50): [360, 100, 3] float64, built on first use."""
+    hue, saturation = torch.meshgrid(torch.arange(360), torch.arange(100), indexing="ij")
+    return to_lab(torch.stack([hue, saturation, torch.full_like(hue, 50)], dim=-1))
+
+
+@contextmanager
+def single_thread() -> Iterator[None]:
+    """Run the block with one intra-op thread (tiny tensors do not pay for eight), then restore the count."""
+    saved = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        yield
+    finally:
+        torch.set_num_threads(saved)
+
+
 def _draw(
     generator: torch.Generator,
     qualifies,
@@ -40,7 +65,8 @@ def _draw(
         hue = torch.randint(0, 360, (size,), generator=generator)
         saturation = torch.randint(0, 100, (size,), generator=generator)
         candidates = torch.stack([hue, saturation, torch.full((size,), 50)], dim=-1)
-        mask = qualifies(to_lab(candidates))
+        labs = _candidate_lab()[hue, saturation] if size == _TABLE_BATCH else to_lab(candidates)
+        mask = qualifies(labs)
         if mask.any():
             hue, saturation, lightness = candidates[int(mask.nonzero()[0])].tolist()
             return (hue, saturation, lightness)

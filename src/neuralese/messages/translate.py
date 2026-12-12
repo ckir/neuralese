@@ -12,7 +12,7 @@ import torch
 from neuralese import records
 from neuralese.messages.agents import AgentListener, Speaker, agent_beliefs
 from neuralese.messages.baselines import direct_pool, neighbours, vote
-from neuralese.messages.contexts import Context, key_generator, round_contexts
+from neuralese.messages.contexts import Context, key_generator, round_contexts, single_thread
 from neuralese.messages.corpus import Round, build_inventory
 from neuralese.messages.items import agent_picks, item_scores, speaker_messages
 from neuralese.messages.listener import HumanListener, Vocabulary, beliefs
@@ -301,8 +301,9 @@ def calibrate(
         if len(rows) < 2:
             raise ValueError(f"calibration needs at least two development rounds in {condition}, found {len(rows)}")
 
-    translate_contexts = [round_contexts(r, "translate", settings=settings) for r in dev_rounds]
-    transfer_contexts = [round_contexts(r, "transfer", settings=settings) for r in dev_rounds]
+    with single_thread():
+        translate_contexts = [round_contexts(r, "translate", settings=settings) for r in dev_rounds]
+        transfer_contexts = [round_contexts(r, "transfer", settings=settings) for r in dev_rounds]
     colours = torch.tensor([[context.colours for context in row] for row in translate_contexts])
 
     vectors: dict[int, dict[str, torch.Tensor]] = {}

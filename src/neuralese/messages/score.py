@@ -20,7 +20,7 @@ import torch
 from neuralese import pins
 from neuralese.messages.agents import AgentListener, Speaker
 from neuralese.messages.baselines import NO_MESSAGE, direct, direct_pool, human_reference, random_descriptions
-from neuralese.messages.contexts import Context, round_contexts, shuffled
+from neuralese.messages.contexts import Context, round_contexts, shuffled, single_thread
 from neuralese.messages.corpus import Corpus, build_inventory, split_rounds
 from neuralese.messages.items import agent_picks, item_scores
 from neuralese.messages.listener import HumanListener, Vocabulary
@@ -217,11 +217,12 @@ def score_split(
     everything = {**rows_of, "all": torch.arange(len(rounds))}
 
     # Every round's contexts are made once and used for every seed and every kind of vector.
-    translate_contexts = [round_contexts(r, "translate", settings=settings) for r in rounds]
-    contexts = {
-        "transfer": [round_contexts(r, "transfer", settings=settings) for r in rounds],
-        "in_round": [[shuffled(Context(r.colours, r.target), f"listener:{r.game}:{r.number}")] for r in rounds],
-    }
+    with single_thread():
+        translate_contexts = [round_contexts(r, "translate", settings=settings) for r in rounds]
+        contexts = {
+            "transfer": [round_contexts(r, "transfer", settings=settings) for r in rounds],
+            "in_round": [[shuffled(Context(r.colours, r.target), f"listener:{r.game}:{r.number}")] for r in rounds],
+        }
     answers = {place: torch.tensor([[c.target for c in row] for row in contexts[place]]) for place in PLACES}
     colours = torch.tensor([[context.colours for context in row] for row in translate_contexts])
 
