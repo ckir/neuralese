@@ -1,0 +1,485 @@
+# Neuralese stage 2 (messages) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Train two agents that talk about colours through a continuous vector, train two human-language listeners on the Colors in Context corpus, translate agent messages into descriptions people used by belief matching, and score the translation against baselines and controls with the stage 1 scoring core.
+
+**Architecture:** A new sub-package `neuralese.messages`. Pure data code (corpus, colour maths, contexts) sits apart from the three small PyTorch models (human listener, speaker, agent listener). The translator, the baselines and the scoring are functions over saved models and the corpus. One command group, `neuralese messages train | score | translate`, drives it. The stage 1 scoring core (`neuralese.scoring`) is reused unchanged.
+
+**Tech Stack:** Python 3.14, uv, PyTorch 2.15.0 CPU build, pytest. No new library.
+
+**Spec:** `docs/superpowers/specs/2026-12-10-neuralese-translator-design.md`, section "Stage 2: messages" (lines 193-270) and the stage 1 rules it relies on (lines 156-191). The decisions below were settled with the owner on 2026-12-12 after an agy consult; they are recorded in "Decisions" and must not be re-opened by an implementer.
+
+## Global Constraints
+
+- Runtime libraries: `torch` and `transformers` only (this stage uses only `torch` and the standard library). Dev: `pytest` only. Any other library is a design change for the owner.
+- All messages networks run in `float32` on the CPU.
+- Stay under 10 GB resident memory; no step may take more than about an hour on this machine (8 cores, no GPU).
+- The corpus is fetched with `fetch.fetch_pinned(pins.CORPUS_URL, pins.CORPUS_SHA256, "filteredCorpus.csv")` and never committed. Trained parts go under `artifacts/messages/` (git-ignored by the existing `artifacts/` line in `.gitignore`).
+- Every saved part is written beside a `records.StoredRecord` and loaded through `records.check_record`.
+- Unit tests run offline on a small synthetic corpus written by a test helper; the only test that reads the real corpus skips when it is not cached.
+- Test command for every task: `uv run pytest -q`. A task is done only when the last line reports passes and no failures or errors (baseline at the start of this plan: `628 passed, 1 skipped`), and every test named in the task appears in `uv run pytest -q --collect-only`.
+- Timing figures are taken only by the top-level session (Tasks 5, 7, 12), never a subagent: field checked clear, run backgrounded, no tool calls until it finishes, two runs, quoted as a range.
+- Branch `feat/stage2-messages` from `main` at 9bc1018. Commit after every task. Nothing is pushed or merged without the owner.
+
+### Measured facts this plan relies on (2026-12-12, pinned corpus; scripts in `.clavity/scratch/neuralese-stage2-plan/`)
+
+- 57,946 rows, 36 columns; `role` is `speaker` (53,365) or `listener` (4,581); 47,041 rounds in 948 games; 47 rounds have no speaker line; 4,833 have several (no two lines of a round share a `msgTime`). Every round-level column is identical on all rows of a round.
+- Colour columns: `clickCol{H,S,L}`, `alt1Col{H,S,L}`, `alt2Col{H,S,L}`, with `clickStatus`, `alt1Status`, `alt2Status` in {`target`, `distr1`, `distr2`}. `click...` is the colour the human listener clicked, and it is the target in 90.0% of rounds: slot order leaks the answer, so no model may ever see the colours in corpus slot order.
+- L is always 50; S is 0..99; H is 0..359. `condition` is `far` (15,791 rounds), `split` (15,703) or `close` (15,547); human success 97.0% / 89.7% / 83.3%; `outcome` is the string `true` or `false`.
+- Games by `scoring.splits.split_of(gameid)`: train 577, development 206, test 165. Rounds with a speaker message: train 28,639 (far 9,621, split 9,564, close 9,454), development 10,197 (3,418 / 3,404 / 3,375), test 8,158 (2,743 / 2,725 / 2,690). Training rounds the human pair got right: 25,657.
+- Training games by `half_of` (below): half A 280 games / 13,910 rounds, half B 297 games / 14,729 rounds.
+- CIEDE2000 computed as specified in Task 2 matches the corpus difference columns within 1 unit on about 99.5% of values (not exactly). Classifying each round's triple with it at threshold 20 agrees with the corpus `condition` on 46,941 of 47,041 rounds (99.8%).
+- Description = the round's speaker lines joined by one space in `msgTime` order, then normalised (Task 1). No description is empty after normalising. Words per description: median 2, 95th percentile 9.
+- Half-A inventory (descriptions used at least T times in half-A training rounds): T=2 742 descriptions (covering 58.8% of development descriptions), T=3 443 (57.1%), T=5 233 (53.6%), T=10 112 (48.7%).
+- Probes (one uncontrolled run each, not timings): the Task 3 listener trained on half A reached 83.4% true-target accuracy on development (far 93.3%, split 82.3%, close 74.6%); the Task 6 agents with the normalised channel reached 99.4% on development (close 98.7%). With one agent seed, belief matching over the T=2 inventory gave median best-match divergence (real / random-direction / unrelated): far 0.000 / 0.368 / 0.423, split 0.025 / 0.347 / 0.378, close 0.071 / 0.122 / 0.169.
+
+### Decisions (owner, 2026-12-12)
+
+1. One `ScoreRecord` per measure and condition, plus a `MessagesVerdict` file; stage 1 code is not changed.
+2. Three agent seeds `(0, 1, 2)`. An item is one held-out round; its score is the mean over the seeds and over the round's contexts. A comparison's `per_seed_scores` are the per-seed MARGINS (translator minus the other, each a mean over items for that seed).
+3. Two human listeners on disjoint halves of the training games: the translator's listener on half A (init seed 10), the scoring listener on half B (init seed 20).
+4. The inventory is built from half A. Its threshold T is chosen from (2, 3, 5, 10) on development games.
+5. Every development choice (T, the decline cut-offs, the direct baseline's neighbour count k) is made with the translator's own half-A listener. The scoring listener is used only to score and for the yardstick gate; nothing is chosen from its output. The direct baseline still draws on ALL human-correct training rounds (both halves).
+6. Declining: one cut-off per condition (far, split, close) plus one for bare vectors, set on development by Youden's J. Per condition: real messages against both control kinds pooled (random-direction vectors and unrelated messages, the unrelated ones drawn from rounds of the same condition). The bare cut-off: real messages against random-direction vectors only, since on the one fixed bank the unrelated vectors are the real ones reordered. Both control kinds' acceptance rates are reported.
+7. "No message at all" scores exactly 1/3 per item on both measures.
+8. The speaker's vector is scaled to a fixed length before the channel noise is added.
+9. On a control vector, "agree" compares the scoring listener's pick with the agent listener's pick for the REAL message of that round.
+10. The human listener is a factored two-tower model: a description vector dotted with a vector per colour.
+11. No cross-target measure. The agent listener's own target accuracy on the transfer contexts is reported per condition, with no pass condition.
+
+### Fixed values
+
+All live in one frozen dataclass, `neuralese.messages.settings.Settings`; its defaults are these values, and tests pass a smaller instance.
+
+| Name | Value |
+|---|---|
+| `agent_seeds` | `(0, 1, 2)` |
+| `translator_listener_seed`, `scoring_listener_seed` | `10`, `20` |
+| `listener_embed`, `listener_hidden`, `listener_max_words`, `listener_min_count` | `64`, `128`, `20`, `2` |
+| `listener_epochs`, `listener_batch`, `listener_lr` | `12`, `64`, `1e-3` |
+| `agent_hidden`, `message_width`, `message_norm`, `channel_noise` | `128`, `16`, `4.0`, `0.5` |
+| `agent_epochs`, `agent_batch`, `agent_lr` | `10`, `128`, `1e-3` |
+| `translate_contexts` (the round's own + generated) | `8` |
+| `transfer_contexts` | `8` |
+| `bank_per_condition` | `64` |
+| `close_below`, `min_difference` | `20.0`, `5.0` |
+| `candidate_batch`, `max_candidates` | `256`, `100_000` |
+| `probability_floor` | `1e-6` |
+| `inventory_grid`, `k_grid` | `(2, 3, 5, 10)`, `(1, 3, 5, 10, 20, 50)` |
+| `yardstick` | `0.75` |
+| `decline_limit` | `0.5` |
+
+## Review Focus
+
+1. A `translate` round whose colours fit none of far, split and close (for example two identical colours): a one-line error naming the three distances, exit code 2, no traceback. (Task 11)
+2. A second `messages score --final`: refused before any computation, with the first final set untouched; a run killed while writing leaves no partial final directory. (Task 10)
+3. `score` or `translate` before `train`, or with a stored part made from the other half or seed: stops with the stored-record message naming the field and the command to run. (Tasks 4, 6, 8)
+4. A description made only of unknown words, or longer than 20 words: encoded as unknown or cut to 20 words, never a crash or an empty sequence. (Task 3)
+5. A failed stop gate (yardstick below 75%, or agents not better than chance in a condition): every later step refuses to run and names the failed gate. (Tasks 4, 6, 8)
+
+## File Structure
+
+```
+src/neuralese/messages/__init__.py
+src/neuralese/messages/settings.py    Settings (the fixed values above)
+src/neuralese/messages/corpus.py      CSV layout check, rounds, descriptions, game halves
+src/neuralese/messages/colour.py      HSL -> Lab, CIEDE2000, condition of a triple, colour features
+src/neuralese/messages/contexts.py    keyed random generators, generated contexts, the fixed bank
+src/neuralese/messages/listener.py    vocabulary, human listener, training, beliefs, save/load
+src/neuralese/messages/agents.py      speaker, agent listener, training, messages, save/load
+src/neuralese/messages/gates.py       yardstick report and agent gate (the two stop points)
+src/neuralese/messages/translate.py   inventory, belief matching, decline cut-offs, choice of T
+src/neuralese/messages/items.py       the item rules (agree, target) shared by calibration and scoring
+src/neuralese/messages/baselines.py   random description, direct, no message, human reference
+src/neuralese/messages/score.py       item scores, score records, MessagesVerdict, writing
+src/neuralese/messages/commands.py    train / score / translate handlers, artifact paths
+src/neuralese/cli.py                  gains the `messages` group
+tests/messages_corpus.py              writes a small synthetic corpus CSV for tests
+tests/test_messages_<module>.py       one per module above
+docs/measurements/2026-12-stage2.md   gate numbers, timings and the development result (Tasks 5, 7, 12)
+```
+
+---
+
+### Task 1: Corpus loader and game halves
+
+**Files:**
+- Create: `src/neuralese/messages/__init__.py` (docstring only), `src/neuralese/messages/settings.py`, `src/neuralese/messages/corpus.py`, `tests/messages_corpus.py`
+- Test: `tests/test_messages_corpus.py`
+
+**Interfaces:**
+- Produces:
+  - `Settings` (frozen dataclass, fields and defaults exactly as the Fixed values table).
+  - `Colour = tuple[int, int, int]` (hue, saturation, lightness in corpus units).
+  - `@dataclass(frozen=True) class Round: game: str; number: int; condition: str; colours: tuple[Colour, Colour, Colour]; target: int; clicked: int; human_correct: bool; description: str`. `colours` holds (target, distr1, distr2) reordered by `sorted(range(3), key=lambda i: hashlib.sha256(f"round:{game}:{number}:{i}".encode()).hexdigest())`, never in corpus slot order; `target` and `clicked` (the colour whose columns are `click...`) index into it.
+  - `@dataclass(frozen=True) class Corpus: rounds: tuple[Round, ...]; no_message: int` (rounds dropped for having no speaker line).
+  - `class CorpusLayoutError(ValueError)`.
+  - `normalise(text: str) -> str`: lower-case; every character outside `[a-z0-9']` becomes a space; runs of whitespace collapse to one space; strip.
+  - `load_corpus(path: Path) -> Corpus`.
+  - `half_of(game: str) -> str`: `"A"` if `int(hashlib.sha256(f"1:{game}".encode()).hexdigest(), 16) % 2 == 0` else `"B"`.
+  - `split_rounds(corpus: Corpus, split: str, *, half: str | None = None) -> list[Round]`: rounds whose `scoring.splits.split_of(round.game)` is `split`; with `half`, only `split == "train"` is allowed (else ValueError) and only games with `half_of(game) == half`.
+  - `tests/messages_corpus.py`: `write_corpus(path: Path, *, games_per_part: int = 3, rounds_per_game: int = 30, seed: int = 0) -> Path`, writing all 36 columns in the measured header order. Game ids are `g0`, `g1`, ... scanned in order, keeping the first `games_per_part` ids in each of train half A, train half B, development and test (by `split_of` and `half_of`), so every part is populated. Colours: far rounds put the distractors 120 and 240 hue degrees from the target at saturation 80; split rounds one distractor 10 degrees away and one 180; close rounds 8 and 16 degrees away; targets uniform in hue from `random.Random(seed)`. The target's hue decides the speaker's words (0-59 "red", 60-119 "yellow", 120-179 "green", 180-239 "cyan", 240-299 "blue", 300-359 "pink"), so tiny models can learn it; conditions cycle far, split, close; every 10th round has only a listener row; every 7th has two speaker rows; `outcome` is `true` except every 9th round.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_layout_check_names_a_missing_column(tmp_path)        # drop "msgTime" -> CorpusLayoutError mentioning "msgTime"
+def test_layout_check_rejects_unknown_role_condition_status(tmp_path)   # each -> CorpusLayoutError naming the value and the row number
+def test_layout_check_rejects_out_of_range_colour(tmp_path)   # hue 360 -> CorpusLayoutError
+def test_layout_check_rejects_round_fields_that_differ_between_rows(tmp_path)
+def test_rounds_without_speaker_are_dropped_and_counted(tmp_path)   # synthetic: corpus.no_message == number of listener-only rounds
+def test_several_speaker_lines_join_in_msgTime_order(tmp_path)      # rows written out of time order -> "first second"
+def test_normalise():
+    assert normalise("  The DARKER-blue one!! ") == "the darker blue one"
+    assert normalise("Mint green.") == "mint green"
+    assert normalise("it's   teal") == "it's teal"
+def test_target_and_clicked_index_into_colours(tmp_path)   # colours[target] is the target's (H,S,L); colours[clicked] the click columns'
+def test_colour_order_does_not_follow_corpus_slots(tmp_path)   # over the synthetic rounds, target is not always 0 and clicked is not always 0
+def test_write_corpus_populates_every_part(tmp_path)   # games_per_part games in each of train A, train B, development, test
+def test_half_of_is_a_fixed_hash():
+    assert half_of("1124-1") == ("A" if int(hashlib.sha256(b"1:1124-1").hexdigest(), 16) % 2 == 0 else "B")
+def test_split_rounds_half_only_for_train(tmp_path)   # half= with "development" -> ValueError; A and B are disjoint and cover train
+def test_real_corpus_counts():   # skips unless ~/.cache/neuralese/filteredCorpus.csv (or $NEURALESE_CACHE) holds the pinned file
+    # 46,994 rounds, no_message == 47; development rounds per condition far 3418, split 3404, close 3375;
+    # train rounds in half A 13910, half B 14729
+```
+
+- [ ] **Step 2: Run them to see them fail** - `uv run pytest -q tests/test_messages_corpus.py`; expect import errors.
+- [ ] **Step 3: Implement** `settings.py` and `corpus.py` with the interfaces above. Read with `csv.DictReader(open(path, newline="", encoding="utf-8"))`. The required columns are `gameid, roundNum, condition, role, contents, msgTime, outcome` and, for each of `click`, `alt1`, `alt2`: `Status, ColH, ColS, ColL`. Allowed values: role {speaker, listener}; condition {far, split, close}; the three statuses of a row are exactly {target, distr1, distr2}; outcome {true, false}; H 0..359, S 0..100, L 0..100, all integers. Every error message names the column, the value and the 1-based data row number.
+- [ ] **Step 4: Run the tests** - `uv run pytest -q`; expect all pass.
+- [ ] **Step 5: Commit** - `git add src/neuralese/messages tests/messages_corpus.py tests/test_messages_corpus.py && git commit -m "feat: colours corpus loader with layout check and game halves"`
+
+### Task 2: Colour maths and contexts
+
+**Files:**
+- Create: `src/neuralese/messages/colour.py`, `src/neuralese/messages/contexts.py`
+- Test: `tests/test_messages_colour.py`, `tests/test_messages_contexts.py`
+
+**Interfaces:**
+- Consumes: `Colour`, `Round`, `Settings` (Task 1).
+- Produces:
+  - `to_lab(colours: torch.Tensor) -> torch.Tensor` ([..., 3] of H, S, L in corpus units -> [..., 3] Lab, float64). Path: HSL -> sRGB as `colorsys.hls_to_rgb(h/360, l/100, s/100)` does it (write it in torch); sRGB -> linear (`c/12.92` if `c <= 0.04045` else `((c+0.055)/1.055)**2.4`); linear -> XYZ with the sRGB D65 matrix `[[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]]`; XYZ -> Lab with white `(0.95047, 1.0, 1.08883)` and the CIE `f` (cube root above `216/24389`, else `(24389/27 * t + 16) / 116`). No rounding to 8-bit values.
+  - `ciede2000(lab1: torch.Tensor, lab2: torch.Tensor) -> torch.Tensor` (broadcasting, Sharma, Wu and Dalal 2005, kL = kC = kH = 1).
+  - `condition_of(colours: Sequence[Colour], target: int, *, settings: Settings) -> str | None`: with d(target, other1), d(target, other2), d(other1, other2): all three `< close_below` -> "close"; none -> "far"; exactly one target pair `< close_below` and the other two pairs `>=` it -> "split"; otherwise None.
+  - `features(colours: torch.Tensor) -> torch.Tensor` ([..., 3] -> [..., 14] float32): `[s/100, l/100]` then, for k = 1, 2, 3 with theta = 2*pi*h/360: `sin(k theta), cos(k theta), s/100 * sin(k theta), s/100 * cos(k theta)`.
+  - `@dataclass(frozen=True) class Context: colours: tuple[Colour, Colour, Colour]; target: int`.
+  - `key_generator(key: str) -> torch.Generator`: CPU generator seeded with `int(hashlib.sha256(key.encode()).hexdigest()[:16], 16)`.
+  - `generate_context(target: Colour, condition: str, generator: torch.Generator, *, settings: Settings) -> Context`: sequential rejection. Candidates are drawn in batches of `candidate_batch` as (randint 0..359, randint 0..99, 50); the first candidate in a batch that qualifies is taken. far: d1 with d(t, d1) >= close_below, then d2 with d(t, d2) >= close_below and d(d1, d2) >= close_below. split: d1 with min_difference <= d(t, d1) < close_below, then d2 with d(t, d2) >= close_below and d(d1, d2) >= close_below. close: d1 with min_difference <= d(t, d1) < close_below, then d2 with both d(t, d2) and d(d1, d2) in [min_difference, close_below). The triple is then put in the order of `torch.randperm(3, generator=generator)`. More than `max_candidates` candidates for one colour raises `ContextError` naming the target and condition.
+  - `round_contexts(round: Round, kind: str, *, settings: Settings) -> list[Context]`: `kind="translate"`: the round's own context first, then `translate_contexts - 1` generated from `key_generator(f"translate:{round.game}:{round.number}")`; `kind="transfer"`: `transfer_contexts` generated from `key_generator(f"transfer:{round.game}:{round.number}")`. Anything else: ValueError.
+  - `fixed_bank(*, settings: Settings) -> list[Context]`: for each condition in (far, split, close), `bank_per_condition` contexts whose target is drawn uniformly (same candidate draw) and distractors generated, all from `key_generator(f"bank:{condition}")`.
+  - `shuffled(context: Context, key: str) -> Context`: the same colours in the order `torch.randperm(3, generator=key_generator(key))`, target index moved with them.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+# Sharma et al. 2005 test pairs (Lab1, Lab2, expected dE00), tolerance 1e-4:
+SHARMA = [((50.0, 2.6772, -79.7751), (50.0, 0.0, -82.7485), 2.0425),
+          ((50.0, 0.0, 0.0), (50.0, -1.0, 2.0), 2.3669),
+          ((50.0, 2.5, 0.0), (73.0, 25.0, -18.0), 27.1492),
+          ((60.2574, -34.0099, 36.2677), (60.4626, -34.1751, 39.4387), 1.2644)]
+def test_ciede2000_matches_published_pairs()
+def test_ciede2000_is_symmetric_and_zero_on_equal_colours()
+def test_to_lab_of_grey_has_zero_chroma()           # (h, 0, 50) -> |a| and |b| below 1e-4 for several h (about 1e-5 with these white-point constants, measured)
+def test_features_respect_the_hue_circle()          # features of h=0 and h=359 differ by less than features of h=0 and h=180
+def test_condition_of_examples()                    # three hand-checked triples, one per condition, and one that is None
+def test_condition_of_agrees_with_corpus_labels()   # skips unless the pinned corpus is cached; >= 99.5% of rounds agree
+def test_generated_context_has_the_condition()      # for 30 keys x 3 conditions: condition_of(ctx.colours, ctx.target) == condition and min distance >= 5
+def test_generated_contexts_are_keyed()             # same key -> identical; different key -> different
+def test_round_contexts_translate_starts_with_the_round()
+def test_target_position_is_spread()                # over 60 generated contexts every target index 0, 1, 2 occurs
+def test_fixed_bank_size_and_conditions()           # 3 * bank_per_condition contexts, each condition_of == its condition
+def test_impossible_condition_raises_context_error()   # settings with close_below=0.5, min_difference=0.4, max_candidates=512 -> ContextError
+```
+
+- [ ] **Step 2: Run them to see them fail.**
+- [ ] **Step 3: Implement** both modules with the interfaces above.
+- [ ] **Step 4: Run the tests** - `uv run pytest -q`; expect all pass.
+- [ ] **Step 5: Commit** - `feat: CIEDE2000, colour conditions and generated contexts`
+
+### Task 3: Human listener
+
+**Files:**
+- Create: `src/neuralese/messages/listener.py`
+- Test: `tests/test_messages_listener.py`
+
+**Interfaces:**
+- Consumes: `Round`, `Settings`, `features`, `Context` (Tasks 1-2).
+- Produces:
+  - `@dataclass(frozen=True) class Vocabulary: words: tuple[str, ...]` with `encode(description: str, max_words: int) -> list[int]`: index 0 is padding, 1 is unknown, word i of `words` is i + 2; the first `max_words` words; an empty or all-unknown description encodes as `[1]` (never empty). `Vocabulary.build(descriptions, min_count)`: words used at least `min_count` times, sorted by (-count, word).
+  - `class HumanListener(nn.Module)`: text tower `Embedding(len(words)+2, listener_embed, padding_idx=0)` -> `GRU(listener_embed, listener_hidden, batch_first=True)` (packed by length) -> last hidden state -> `Linear(h, h), ReLU, Linear(h, h)`; colour tower `Linear(14, h), ReLU, Linear(h, h)` applied to each colour's features. Methods: `encode_text(descriptions: list[str]) -> Tensor[n, h]`, `encode_colours(colours: Tensor[..., 3]) -> Tensor[..., h]`, `forward(descriptions, colours: Tensor[n, 3, 3]) -> logits Tensor[n, 3]` = dot product of each colour vector with the description vector.
+  - `train_listener(rounds: list[Round], *, seed: int, settings: Settings) -> tuple[HumanListener, Vocabulary]`: `torch.manual_seed(seed)` before building the model; vocabulary from these rounds' descriptions; Adam, cross-entropy against `round.target`; each batch's colour order re-permuted per example with a `torch.Generator` seeded with `seed`.
+  - `beliefs(listener, text_vectors: Tensor[V, h], colours: Tensor[N, K, 3, 3], *, floor: float) -> Tensor[N, K, V, 3]`: softmax over the three colours of `encode_colours(colours) @ text_vectors.T`, then floored at `floor` and rescaled to sum to 1. Callers chunk N so the result stays below 2 GB.
+  - `save_listener(path: Path, listener, vocabulary, record: StoredRecord)` and `load_listener(path: Path, expected: StoredRecord, *, settings: Settings, remedy: str) -> tuple[HumanListener, Vocabulary]`: `torch.save({"state": state_dict, "words": list(words)}, path)` then `records.write_record`; loading calls `records.check_record` first, then `torch.load(path, weights_only=True)`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_vocabulary_unknown_and_truncation():
+    v = Vocabulary.build(["red red", "blue"], min_count=2)
+    assert v.words == ("red",)
+    assert v.encode("zzz qqq", 20) == [1] and v.encode("", 20) == [1]
+    assert v.encode(" ".join(["red"] * 30), 20) == [2] * 20
+def test_listener_is_permutation_equivariant()      # permuting the 3 colours permutes the logits the same way (atol 1e-6)
+def test_listener_ignores_corpus_slot_order()       # trained on synthetic rounds: accuracy on rounds with colours reversed equals accuracy on the original order
+def test_listener_learns_the_synthetic_corpus()     # tiny settings (epochs 30, hidden 16, embed 8): development accuracy >= 0.9
+def test_training_is_deterministic_for_a_seed()     # two runs, same seed -> identical state dicts; different seed -> different
+def test_beliefs_are_floored_distributions()        # shape [N, K, V, 3], each row sums to 1 within 1e-6, min >= floor / (1 + 3 * floor)
+def test_save_and_load_round_trip(tmp_path)         # same logits after load
+def test_load_with_other_half_names_the_field(tmp_path)   # record saved with inputs train_half "A", expected "B" -> RecordError mentioning "inputs.train_half"
+```
+
+- [ ] **Step 2: Run them to see them fail.**
+- [ ] **Step 3: Implement** `listener.py` as specified.
+- [ ] **Step 4: Run the tests**; expect all pass.
+- [ ] **Step 5: Commit** - `feat: factored human listener`
+
+### Task 4: `messages train --step listeners` and the yardstick gate
+
+**Files:**
+- Create: `src/neuralese/messages/gates.py`, `src/neuralese/messages/commands.py`
+- Modify: `src/neuralese/cli.py` (dispatcher, `cli.py:40-85`), `src/neuralese/records.py:19-20` (add `train_half` to the comment's list of input keys)
+- Test: `tests/test_messages_gates.py`, `tests/test_messages_commands.py`, `tests/test_cli.py` (new tests appended)
+
+**Interfaces:**
+- Consumes: Tasks 1-3; `fetch.fetch_pinned`, `pins`, `records`, `provenance.code_version`.
+- Produces:
+  - `cli._build_parser() -> tuple[ArgumentParser, dict[str, ArgumentParser]]`: the second item maps group name (`"stage0"`, `"messages"`) to its sub-parser, so `parser, _ = cli._build_parser()` in the existing tests still works. `main` prints the group's usage when no action is given, and dispatches `stage0` handlers to `neuralese.stage0` and `messages` handlers to `neuralese.messages.commands`, importing each only after parsing.
+  - `messages train --step {listeners,agents,translator,all} [--artifacts DIR]` (default `artifacts`); `all` runs the three in order and stops at the first failed gate.
+  - `commands.current_settings() -> Settings` (returns `Settings()`; tests monkeypatch it) and `commands.corpus_path() -> Path` (fetches the pinned corpus; tests monkeypatch it).
+  - Artifact paths under `DIR/messages/`: `listener-translator.pt`, `listener-scoring.pt`, `agents-seed{s}.pt`, `translator.json`, `gates.json`, `scores/`.
+  - Listener records: `StoredRecord(part_type="listener", role="translator's listener", split="train", seed=10, number_format="float32", code_version=code_version(), inputs={"corpus_sha256": pins.CORPUS_SHA256, "train_half": "A"})`; the scoring listener's is the same with `role="scoring listener"`, `seed=20`, `"train_half": "B"`.
+  - `gates.yardstick_report(listener, vocabulary, rounds: list[Round], *, inventories: dict[int, set[str]], settings) -> dict` with keys `accuracy` (true target, all rounds), `passed` (`accuracy >= settings.yardstick`), `by_condition` (keys `far`, `split`, `close`) and `by_condition_and_human_outcome` (keys `far/right`, `far/wrong`, `split/right`, `split/wrong`, `close/right`, `close/wrong`; "right" means `human_correct`), `agreement_with_human_clicks` (overall and per condition), `inventory_coverage` (share of these rounds' descriptions in each inventory, keyed by T), `rounds` (count).
+  - `gates.json` holds `{"yardstick": {"scoring": <report>, "translator": <report of the half-A listener, for information>}, "agents": <the agent_gate result of Task 6>}`; each step rewrites only its own key.
+  - Exit codes: 0 done; 3 a gate failed (message: `yardstick failed: the scoring listener picks the target in 71.2% of development rounds (needed 75%). Stop and report to the owner.`); 2 usage.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_cli_messages_without_action_prints_usage_and_returns_2(capsys)
+def test_cli_existing_stage0_parsing_is_unchanged()      # the existing tests in tests/test_cli.py still pass unmodified
+def test_cli_messages_train_parses_step_and_artifacts()
+def test_yardstick_report_keys_and_pass_rule()           # a fake listener that always picks the target -> accuracy 1.0, passed True; one that never does -> accuracy 0.0, passed False
+def test_train_listeners_writes_both_with_records(tmp_path, monkeypatch)   # tiny settings + synthetic corpus: both .pt files, both .record.json, roles and halves as above
+def test_train_listeners_trains_on_disjoint_halves(tmp_path, monkeypatch)  # spy on train_listener: the two calls get rounds from half A and half B only, never development or test
+def test_failed_yardstick_exits_3_and_blocks_later_steps(tmp_path, monkeypatch, capsys)   # settings.yardstick = 1.01 -> exit 3, message names the gate; then --step agents exits 3 naming "yardstick"
+```
+
+- [ ] **Step 2: Run them to see them fail.**
+- [ ] **Step 3: Implement** the parser change, `gates.yardstick_report`, and `commands.run_train` for the `listeners` step. The yardstick is measured on all development rounds with the scoring listener and the rounds' own colours.
+- [ ] **Step 4: Run the tests**; expect all pass, including every existing `tests/test_cli.py` test.
+- [ ] **Step 5: Commit** - `feat: messages train trains the two listeners and checks the yardstick`
+
+### Task 5: STOP POINT 1 - the yardstick on the real corpus (TOP-LEVEL ONLY)
+
+Not for a subagent: it takes a timing and decides whether the stage continues.
+
+- [ ] **Step 1:** Check that no other measurement is running (`ps aux | grep -c "[n]euralese"` prints 0). Run `uv run neuralese messages train --step listeners` in the background, twice (the second run overwrites the first), with no tool calls while each runs. Record the wall time of each.
+- [ ] **Step 2:** Write `docs/measurements/2026-12-stage2.md`, section "Yardstick": both runs' times as a range; the scoring listener's accuracy overall, per condition and per condition and human outcome; agreement with human clicks; inventory coverage per T; the same for the translator's listener, marked "for information".
+- [ ] **Step 3:** If `passed` is false: commit the measurements doc, STOP, and report to the owner (spec: "stop and report before building the translator"). Otherwise commit (`docs: stage 2 yardstick measured`) and continue.
+
+### Task 6: Agents, `messages train --step agents` and the agent gate
+
+**Files:**
+- Create: `src/neuralese/messages/agents.py`
+- Modify: `src/neuralese/messages/gates.py`, `src/neuralese/messages/commands.py`
+- Test: `tests/test_messages_agents.py`, additions to `tests/test_messages_gates.py` and `tests/test_messages_commands.py`
+
+**Interfaces:**
+- Consumes: Tasks 1-4; `scoring.compare.compare`.
+- Produces:
+  - `class Speaker(nn.Module)`: colour encoder `Linear(14, h), ReLU, Linear(h, h)` per colour giving e_j; input `cat(e_target, mean of the two other e_j, mean of all three e_j)`; then `Linear(3h, h), ReLU, Linear(h, message_width)`; output scaled to length `message_norm` (`u / max(|u|, 1e-12) * message_norm`). `forward(colours: Tensor[n, 3, 3], target: Tensor[n]) -> Tensor[n, message_width]`.
+  - `class AgentListener(nn.Module)`: colour encoder as above, message encoder `Linear(message_width, h), ReLU, Linear(h, h)`; logits = dot product per colour. `forward(messages: Tensor[n, w], colours: Tensor[n, 3, 3]) -> Tensor[n, 3]`.
+  - `train_agents(rounds: list[Round], *, seed: int, settings) -> tuple[Speaker, AgentListener]`: `torch.manual_seed(seed)`; each batch gives the speaker and the listener independently permuted colour orders (a `torch.Generator` seeded with `seed`); Gaussian noise of standard deviation `channel_noise` is added to the messages during training only; Adam, cross-entropy on the listener's pick of the target.
+  - `agent_beliefs(listener, messages: Tensor[N, w], colours: Tensor[N, K, 3, 3], *, floor) -> Tensor[N, K, 3]`: softmax over the colours, floored and rescaled like `listener.beliefs`. No noise.
+  - `save_agents(path, speaker, listener, record)` / `load_agents(path, expected, *, settings, remedy)`. Record: `StoredRecord(part_type="agents", role="agents", split="train", seed=s, number_format="float32", code_version=..., inputs={"corpus_sha256": pins.CORPUS_SHA256})`.
+  - `gates.agent_gate(success: dict[str, list[list[float]]], *, settings) -> dict`: `success[condition][s][i]` is 1.0 when seed s's listener picked round i's target; per condition `compare("chance", "baseline", a=item means over seeds, b=[1/3] * n, per_seed_scores=[mean(seed) - 1/3 for each seed])`; result `{"passed": all three passed, "by_condition": {c: {"success": mean, "margin": ..., "seed_figure": ..., "item_figure": ..., "passed": ...}}}`.
+  - `messages train --step agents` trains seeds 0, 1, 2 on all training rounds (both halves), saves them, measures development success with the speaker and the listener each given the round's colours through `contexts.shuffled(Context(round.colours, round.target), f"speaker:{game}:{number}")` and `f"listener:{game}:{number}"`, writes `gates.json["agents"]`, exits 3 with a message naming the failing condition(s) if not passed. It refuses (exit 3) when `gates.json` has no passed yardstick.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_message_has_the_fixed_length()             # norm == message_norm within 1e-5 for random inputs
+def test_listener_pick_follows_the_colour_when_slots_are_reshuffled()   # spec test: trained tiny agents; reshuffling the listener's slots moves its pick with the target colour in >= 95% of synthetic development rounds
+def test_speaker_message_does_not_depend_on_slot_order()   # same colours and target in another order -> same message within 1e-5
+def test_noise_only_in_training()                    # agent_beliefs twice on the same input -> identical
+def test_agents_learn_the_synthetic_game()           # tiny settings (keep three agent seeds everywhere: the seed figure refuses fewer): development success >= 0.9
+def test_agent_training_is_deterministic_for_a_seed()
+def test_agent_gate_passes_and_fails()               # perfect success -> passed; success exactly 1/3 everywhere -> not passed, condition named
+def test_train_agents_step_needs_a_passed_yardstick(tmp_path, monkeypatch)   # no gates.json -> exit 3 naming "yardstick"
+def test_train_agents_writes_three_seeds_with_records(tmp_path, monkeypatch)
+def test_load_agents_with_wrong_seed_names_the_field(tmp_path)   # RecordError mentioning "seed"
+```
+
+- [ ] **Step 2: Run them to see them fail.**
+- [ ] **Step 3: Implement** as specified.
+- [ ] **Step 4: Run the tests**; expect all pass.
+- [ ] **Step 5: Commit** - `feat: speaker and agent listener with the agent quality gate`
+
+### Task 7: STOP POINT 2 - the agents on the real corpus (TOP-LEVEL ONLY)
+
+- [ ] **Step 1:** Field clear as in Task 5. Run `uv run neuralese messages train --step agents` in the background twice, idle while it runs; record both times.
+- [ ] **Step 2:** Add section "Agents" to `docs/measurements/2026-12-stage2.md`: times as a range, development success per condition and per seed, margins and both figures.
+- [ ] **Step 3:** If the gate failed in any condition: commit, STOP, report to the owner. Otherwise commit (`docs: stage 2 agents measured`) and continue.
+
+### Task 8: Translator - inventory, belief matching, decline cut-offs, choice of T
+
+**Files:**
+- Create: `src/neuralese/messages/translate.py`, `src/neuralese/messages/items.py`
+- Modify: `src/neuralese/messages/commands.py`
+- Test: `tests/test_messages_translate.py`, `tests/test_messages_items.py`, additions to `tests/test_messages_commands.py`
+
+**Interfaces:**
+- Consumes: Tasks 1-6; `scoring.controls.random_direction_like`, `scoring.controls.unrelated`.
+- Produces:
+  - `build_inventory(rounds: list[Round], threshold: int) -> list[str]`: descriptions used at least `threshold` times, ordered by (-count, description). Called with half-A training rounds only.
+  - `@dataclass(frozen=True) class Match: description: str | None; closeness: float; declined: bool` (`description` is None exactly when declined; `closeness` is the best mean divergence either way).
+  - `divergence(p_agent: Tensor[N, K, 3], p_human: Tensor[N, K, V, 3]) -> Tensor[N, V]`: mean over K of `sum_c p_agent * (log p_agent - log p_human)` (the spec's KL(agent || human)).
+  - `best_matches(divergences: Tensor[N, V]) -> tuple[Tensor[N], Tensor[N]]` (values, indices; ties go to the lowest index, that is the most common description).
+  - `youden_cutoff(real: Tensor, controls: Tensor) -> float`: candidates are the sorted distinct values of both; J(tau) = mean(real <= tau) - mean(controls <= tau); the tau with the largest J, ties to the largest tau. A message is declined when its best divergence is greater than the cut-off.
+  - `MatchingInputs`: for a list of rounds and a kind of contexts, the human beliefs over an inventory are computed once with the translator's listener and reused for every seed and every vector kind (they do not depend on either).
+  - `calibrate(dev_rounds, agents: dict[int, tuple[Speaker, AgentListener]], listener, vocabulary, half_a_rounds, *, settings) -> dict`: for each T in `inventory_grid`: the inventory; per condition the cut-off `youden_cutoff(real, torch.cat([random_direction, unrelated]))` over development best divergences, each pooled over the seeds; the bare cut-off `youden_cutoff(real, random_direction)` over `fixed_bank` contexts; the declined share per condition; and the four deciding development scores (transfer agree and transfer target, on split and on close; Task 10 item rules) computed with the TRANSLATOR's listener in place of the scoring listener. T is chosen among those whose declined share is at most `decline_limit` in every condition, by the largest minimum of the four scores, ties to the larger T; if none qualifies, the T with the smallest largest declined share, and `"feasible": false` is recorded. Returns `{"threshold", "inventory", "cutoffs": {"far","split","close","bare"}, "feasible", "table": [one row per T with its scores, declined shares and cut-offs]}`. Control vectors: `random_direction_like(messages, generator=torch.Generator().manual_seed(400 + s))` and `unrelated(messages, generator=torch.Generator().manual_seed(500 + s))`, the derangement taken within each condition's rounds.
+  - `items.py` holds the item rules of Task 10 so that `calibrate` (with the translator's listener) and `score` (with the scoring listener) share one implementation: `agent_picks(agent_listener, messages: Tensor[N, w], contexts: list[list[Context]]) -> Tensor[N, K]` and `item_scores(english: list[str | None], agent_pick: Tensor[N, K], contexts: list[list[Context]], listener, vocabulary) -> dict[str, Tensor[N]]` with keys `agree` and `target` (mean over the K contexts; None, a decline, scores 0). `calibrate` has no parameter for the scoring listener: it cannot consult it.
+  - `translate_vector(vector: Tensor[w], contexts: list[Context], cutoff: float, agent_listener, listener, vocabulary, inventory, *, settings) -> Match`.
+  - `messages train --step translator` (refuses unless both gates in `gates.json` passed) also saves `bank-beliefs.pt`, the translator's listener's beliefs over `fixed_bank` for the chosen inventory (Tensor [3 * bank_per_condition, V, 3]), computed once and reused by every bare-vector translation, beside `StoredRecord(part_type="belief-table", role="translator's listener over the fixed bank", split="none", seed=None, number_format="float32", code_version=..., inputs={"corpus_sha256": pins.CORPUS_SHA256, "train_half": "A"})`. It writes `translator.json` with the calibration result and the direct baseline's k (Task 9), beside `StoredRecord(part_type="translator", role="translator", split="development", seed=None, number_format="float32", code_version=..., inputs={"corpus_sha256": pins.CORPUS_SHA256, "train_half": "A"})`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_item_scores_mean_over_contexts_and_decline_is_zero()   # tests/test_messages_items.py: hand-built picks over K=2 contexts
+def test_inventory_threshold_and_order()     # ["a","a","b","b","b","c"], T=2 -> ["b", "a"]
+def test_divergence_is_kl_agent_to_human()   # hand-computed two-context example to 1e-9
+def test_best_match_ties_go_to_the_most_common()
+def test_youden_cutoff():
+    assert youden_cutoff(torch.tensor([0.1, 0.2]), torch.tensor([0.5, 0.6])) == 0.2
+    # overlapping example worked by hand, and a tie example resolving to the larger tau
+def test_declined_exactly_when_closeness_above_cutoff()
+def test_human_beliefs_are_computed_once_per_round_and_context()   # spy: listener.encode_colours called once per chunk, not once per seed or vector kind
+def test_calibrate_picks_feasible_t_by_minimum_of_four()      # stubbed scores table -> expected T; infeasible table -> smallest worst decline, feasible False
+def test_translator_step_needs_both_gates(tmp_path, monkeypatch)
+def test_translator_json_and_bank_beliefs_have_records(tmp_path, monkeypatch)
+```
+
+- [ ] **Step 2: Run them to see them fail.**
+- [ ] **Step 3: Implement** as specified. `messages translate --vector` (Task 11) loads `bank-beliefs.pt` through `check_record` rather than recomputing it. Chunk rounds (256 at a time) when computing human beliefs; keep peak memory under 2 GB for the T=2 inventory.
+- [ ] **Step 4: Run the tests**; expect all pass.
+- [ ] **Step 5: Commit** - `feat: belief-matching translator with per-condition decline cut-offs`
+
+### Task 9: Baselines
+
+**Files:**
+- Create: `src/neuralese/messages/baselines.py`
+- Modify: `src/neuralese/messages/translate.py` (`calibrate` also chooses k), `src/neuralese/messages/commands.py`
+- Test: `tests/test_messages_baselines.py`
+
+**Interfaces:**
+- Consumes: Tasks 1-8.
+- Produces:
+  - `random_descriptions(rounds: list[Round], inventory: list[str]) -> list[str]`: for each round, `inventory[torch.randint(len(inventory), (1,), generator=key_generator(f"random:{game}:{number}"))]`; the same for every seed.
+  - `@dataclass(frozen=True) class DirectPool: vectors: Tensor[P, w]; descriptions: tuple[str, ...]` built by `direct_pool(train_rounds, speaker) -> DirectPool` from every training round (both halves) with `human_correct`, the speaker given the round's colours in the `speaker:` shuffled order.
+  - `direct(pool: DirectPool, queries: Tensor[N, w], k: int) -> list[str]`: cosine similarity; the k most similar pool messages vote; the description with most votes wins; ties go to the tied description whose best neighbour is most similar, then to the alphabetically first.
+  - `NO_MESSAGE = 1.0 / 3.0` (the per-item score on both measures).
+  - `human_reference(rounds) -> list[str]`: each round's own description (scored with the scoring listener; kind "reference").
+  - `calibrate` gains `"direct_k"`: the k in `k_grid` whose four deciding development scores, computed with the translator's listener, have the largest minimum (ties to the smaller k).
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_random_descriptions_are_keyed_and_from_the_inventory()
+def test_direct_votes_and_tie_breaks()      # constructed pool: majority wins; 1-1 tie goes to the nearer neighbour's description
+def test_direct_pool_uses_only_human_correct_training_rounds()
+def test_direct_k_is_chosen_with_the_translator_listener()
+```
+
+- [ ] **Step 2: Run them to see them fail.**
+- [ ] **Step 3: Implement** as specified.
+- [ ] **Step 4: Run the tests**; expect all pass.
+- [ ] **Step 5: Commit** - `feat: random, direct, no-message and human-reference baselines`
+
+### Task 10: Scoring, the verdict and `messages score`
+
+**Files:**
+- Create: `src/neuralese/messages/score.py`
+- Modify: `src/neuralese/messages/commands.py`, `src/neuralese/cli.py`
+- Test: `tests/test_messages_score.py`, additions to `tests/test_messages_commands.py`
+
+**Interfaces:**
+- Consumes: Tasks 1-9 (the item rules below are `items.item_scores` and `items.agent_picks` from Task 8); `scoring.compare.compare`; `scoring.record.make_record, render, to_json, write_final, FinalExistsError`.
+- Produces:
+  - Item rules, for a held-out round i, seed s, and the English e chosen for some vector (or a decline):
+    - the agent's pick per context is `argmax agent_listener_s(m, context)` where m is seed s's REAL message for round i (the speaker given the round's colours in the `speaker:` order, no noise);
+    - the scoring listener's pick per context is `argmax scoring_listener(e, context)`;
+    - agree = the two picks are equal; target = the scoring pick is the context's target;
+    - "in round" uses the round's own colours in the `listener:` order; "transfer" uses `round_contexts(round, "transfer")`; a transfer item value is the mean over its contexts;
+    - a declined vector scores 0 on every measure; the item score is the mean over the three seeds.
+  - Vectors scored: the real message (translator); `random_direction_like` and `unrelated` controls (seeded 400 + s and 500 + s, derangement within the condition's rounds), each translated with the round's translate contexts and the condition's cut-off; random description; direct (with the stored k); no message (1/3); human reference.
+  - `score_split(split: str, corpus: Corpus, agents: dict[int, tuple[Speaker, AgentListener]], translator_listener: HumanListener, translator_vocabulary: Vocabulary, scoring_listener: HumanListener, scoring_vocabulary: Vocabulary, translator: dict, part_records: dict[str, object], *, settings: Settings) -> tuple[list[ScoreRecord], MessagesVerdict]` (`translator` is the loaded `translator.json`; `part_records` is the `model` field below; the translator's listener does the belief matching, the scoring listener does all scoring) produces 16 records, `what = f"messages/{place}/{measure}/{condition}"` for place in (in_round, transfer), measure in (agree, target), condition in (far, split, close, all). Each record has comparisons `random`, `direct`, `no_message` (kind baseline), `random_direction`, `unrelated` (kind control), `human` (kind reference), every one with `rule="beats"` and `per_seed_scores` = per-seed margins; `deciding="messages/transfer/agree/split, messages/transfer/agree/close, messages/transfer/target/split, messages/transfer/target/close"`; `parts` (all numbers): `declined_share`, `random_direction_accepted`, `unrelated_accepted`, `agent_in_round_success`, `agent_transfer_target`, `inventory_coverage`, `seed_0`, `seed_1`, `seed_2` (the translator per seed); `model={"agents": [asdict of each seed's record], "translator_listener": ..., "scoring_listener": ..., "translator": ...}`; `data_sha256=pins.CORPUS_SHA256`, `number_format="float32"`, `seeds=(0, 1, 2)`.
+  - `@dataclass(frozen=True) class MessagesVerdict: split: str; deciding: tuple[str, ...]; deciding_passed: dict[str, bool]; declined_share: dict[str, float]; decline_limit: float; passed: bool; failures: tuple[str, ...]`. `passed` is true only when all four deciding records passed and every condition's declined share is at most the limit. `failures` are plain sentences: each failed comparison of a deciding record (`transfer agree on close: not better than direct`), each condition over the decline limit (`declines 61% of real messages on close (limit 50%)`), and, when an `all` record passed while a deciding record failed, `passes on the average of all conditions, which does not count`.
+  - `render_verdict(verdict, records) -> str`: `PASS` or `FAIL`, the failures, then `scoring.record.render` of each deciding record. It never prints a translator score without its comparisons.
+  - Writing: development results replace `DIR/messages/scores/development/` (each record's `to_json` as `<what with / replaced by _>.json`, plus `verdict.json`). `--final`: if `DIR/messages/scores/final/` exists, raise `FinalExistsError` BEFORE any computation; otherwise write every record with `write_final` and the verdict into a new `DIR/messages/scores/.final.<uuid>.part/` directory, then `os.rename` it to `final/`; on any failure the `.part` directory is removed and no `final/` directory exists.
+  - `messages score [--final] [--json] [--artifacts DIR]`: refuses (exit 3) unless both gates passed and `translator.json` exists; prints `render_verdict`, or the verdict and records as JSON with `--json`. Exit 0 whatever the verdict (a failed verdict is a result).
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_declined_vector_scores_zero_on_every_measure()
+def test_control_agree_uses_the_real_message_pick()    # a stub translator returning the same English for real and control -> control agree equals real agree
+def test_item_is_mean_over_contexts_and_seeds()        # n_items equals rounds, never rounds x contexts or rounds x seeds
+def test_per_seed_scores_are_margins()                 # hand example: seed means (0.8, 0.7, 0.9) vs (0.5, 0.5, 0.6) -> seed figure 0.1
+def test_sixteen_records_and_four_deciding()
+def test_verdict_needs_split_and_close_each()          # stub records: split and close pass, far fails -> PASS; close fails, all passes -> FAIL with "average" sentence
+def test_verdict_fails_on_decline_share_in_any_condition()   # far declined 0.6 -> FAIL naming far
+def test_render_never_prints_a_bare_score()            # every line with the translator value also has the record's comparisons (uses scoring.record.render)
+def test_final_twice_is_refused_before_computing(tmp_path, monkeypatch)   # second run raises FinalExistsError; a spy shows score_split not called; first files unchanged
+def test_interrupted_final_leaves_no_final_directory(tmp_path, monkeypatch)   # make write_final raise on the third record -> no final/, no .part left
+def test_score_refuses_without_gates_or_translator(tmp_path, monkeypatch)
+def test_score_end_to_end_on_the_synthetic_corpus(tmp_path, monkeypatch)   # tiny settings: train --step all then score; exit 0; 16 development JSON files and verdict.json
+```
+
+- [ ] **Step 2: Run them to see them fail.**
+- [ ] **Step 3: Implement** as specified.
+- [ ] **Step 4: Run the tests**; expect all pass.
+- [ ] **Step 5: Commit** - `feat: messages score with per-condition records and the verdict`
+
+### Task 11: `messages translate`
+
+**Files:**
+- Modify: `src/neuralese/messages/commands.py`, `src/neuralese/cli.py`
+- Test: additions to `tests/test_messages_commands.py`, `tests/test_cli.py`
+
+**Interfaces:**
+- Consumes: Tasks 1-10.
+- Produces: `messages translate (--round JSON | --vector JSON) [--seed S] [--json] [--artifacts DIR]`.
+  - `--round '{"colours": [[h, s, l], [h, s, l], [h, s, l]], "target": i}'`: integers, H 0..359, S and L 0..100, target 0..2. The condition is `condition_of`; None is an error naming the three distances (exit 2). Seed S (default 0) must be one of `agent_seeds`. The speaker makes the message; the contexts are the given colours plus `translate_contexts - 1` generated from `key_generator("translate:" + the canonical JSON of the round)`; the condition's cut-off applies.
+  - `--vector '[...]'`: exactly `message_width` finite numbers (else exit 2 with the reason). Contexts are `fixed_bank`; the bare cut-off applies; the output carries `context-free: this mode is not separately scored`.
+  - Output lines: the English (or `nothing readable`), the closeness, the condition (or `context-free`), the seed, then the score: from `scores/final/verdict.json` (labelled `test`) if present, else `scores/development/verdict.json` (labelled `development`), else `not yet scored`. The score shows PASS or FAIL and, for each of the four deciding cells, the translator value with the best baseline's value and the higher control's value beside it. `--json` gives the same fields as one JSON object.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_translate_round_prints_english_closeness_and_not_yet_scored(tmp_path, monkeypatch, capsys)
+def test_translate_vector_is_labelled_context_free(tmp_path, monkeypatch, capsys)
+def test_translate_shows_development_then_final_score(tmp_path, monkeypatch, capsys)   # each line with a translator value also shows the baseline and control values
+def test_translate_rejects_a_triple_with_no_condition(tmp_path, monkeypatch, capsys)   # two identical colours -> exit 2, message names the distances, no traceback
+def test_translate_rejects_bad_vectors_and_rounds(tmp_path, monkeypatch, capsys)        # wrong length, NaN, hue 400, target 3, seed 7 -> exit 2 each
+def test_translate_json_has_the_same_fields(tmp_path, monkeypatch, capsys)
+def test_translate_before_training_names_the_command(tmp_path, capsys)   # "Run: neuralese messages train"
+```
+
+- [ ] **Step 2: Run them to see them fail.**
+- [ ] **Step 3: Implement** as specified.
+- [ ] **Step 4: Run the tests**; expect all pass.
+- [ ] **Step 5: Commit** - `feat: messages translate for a round or a bare vector`
+
+### Task 12: Development run, timings and report (TOP-LEVEL ONLY)
+
+- [ ] **Step 1:** Field clear. In the background and idle each time: `uv run neuralese messages train --step translator`, then `uv run neuralese messages score --json > artifacts/messages/dev-score.json`, each twice; record the times.
+- [ ] **Step 2:** Add sections "Translator" (the chosen T and k, the calibration table, the cut-offs, feasibility) and "Development result" (the verdict, the four deciding records, per-condition parts, both controls' acceptance rates, the agent's own transfer target accuracy, times as ranges, peak memory) to `docs/measurements/2026-12-stage2.md`. Commit `docs: stage 2 development result`.
+- [ ] **Step 3:** Report to the owner. `messages score --final` is run only on the owner's word, once.
+
+---
+
+## Hand-off notes
+
+- Decisions 5 and 6 were ruled by the owner on 2026-12-12 after a second agy consult (`.clavity/scratch/neuralese-stage2-plan/agy-decline.md`).
+- Stage 1 code is consumed, not changed, except `cli.py` (new group) and the `records.py` comment.
