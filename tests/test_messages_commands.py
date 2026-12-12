@@ -7,6 +7,7 @@ import pytest
 from neuralese import cli, pins, records
 from neuralese.fetch import FetchError
 from neuralese.messages import commands
+from neuralese.messages.agents import load_agents
 from neuralese.messages.contexts import ContextError
 from neuralese.messages.corpus import CorpusLayoutError, build_inventory, half_of, load_corpus, split_rounds
 from neuralese.provenance import code_version
@@ -190,12 +191,12 @@ def test_failure_message_format(setup, monkeypatch, capsys):
     )
 
 
-def test_a_passed_yardstick_lets_agents_through_to_the_unbuilt_step(setup):
-    assert train(setup) == 0
-    with pytest.raises(NotImplementedError):
-        train(setup, "agents")
-    with pytest.raises(NotImplementedError):  # `all` runs listeners, then reaches agents
+def test_all_runs_listeners_then_agents_then_reaches_the_unbuilt_translator(setup):
+    with pytest.raises(NotImplementedError):  # listeners and agents both ran and passed first
         train(setup, "all")
+    assert gates_of(setup)["yardstick"]["scoring"]["passed"] is True
+    assert gates_of(setup)["agents"]["passed"] is True
+    assert (setup / "messages" / "agents-seed2.pt").is_file()
 
 
 def test_translator_needs_the_agents_gate_too(setup, capsys):
@@ -213,6 +214,131 @@ def test_translator_needs_the_agents_gate_too(setup, capsys):
     )
     with pytest.raises(NotImplementedError):
         train(setup, "translator")
+
+
+def test_train_agents_step_needs_a_passed_yardstick(setup, capsys):
+    assert train(setup, "agents") == 3
+    err = capsys.readouterr().err
+    assert "yardstick" in err and len(err.splitlines()) == 1
+    assert not (setup / "messages").exists()  # a refusal writes nothing
+    assert train(setup) == 0
+    gates = gates_of(setup)
+    gates["yardstick"]["scoring"]["passed"] = False  # a failed yardstick refuses the step
+    (setup / "messages" / "gates.json").write_text(json.dumps(gates))
+    capsys.readouterr()
+    assert train(setup, "agents") == 3
+    assert "yardstick" in capsys.readouterr().err
+    assert not list((setup / "messages").glob("agents-seed*"))
+
+
+def test_train_agents_writes_three_seeds_with_records(setup, capsys):
+    assert train(setup) == 0
+    capsys.readouterr()
+    assert train(setup, "agents") == 0
+    root = setup / "messages"
+    for seed in (0, 1, 2):
+        name = f"agents-seed{seed}.pt"
+        assert (root / name).is_file()
+        stored = json.loads((root / f"{name}.record.json").read_text())
+        assert stored == {
+            "part_type": "agents",
+            "role": "agents",
+            "split": "train",
+            "seed": seed,
+            "number_format": "float32",
+            "code_version": code_version(),
+            "inputs": {"corpus_sha256": pins.CORPUS_SHA256},
+        }
+        expected = records.StoredRecord("agents", "agents", "train", seed, "float32", code_version(), stored["inputs"])
+        load_agents(root / name, expected, settings=TINY, remedy="x")
+    assert not list(root.glob(".*.tmp"))
+    gates = gates_of(setup)
+    assert set(gates) == {"yardstick", "agents"}
+    assert gates["agents"]["passed"] is True
+    assert set(gates["agents"]["by_condition"]) == {"far", "split", "close"}  # gates.json is written with sorted keys
+    for entry in gates["agents"]["by_condition"].values():
+        assert len(entry["per_seed"]) == 3 and entry["passed"] is True
+        assert entry["success"] == pytest.approx(sum(entry["per_seed"]) / 3)
+    assert "agents passed" in capsys.readouterr().out
+
+
+def test_train_agents_trains_on_all_training_rounds_with_each_seed(setup, monkeypatch):
+    corpus = load_corpus(commands.corpus_path())
+    assert train(setup) == 0
+    seen = []
+    real = commands.train_agents
+
+    def spy(rounds, *, seed, settings):
+        seen.append((seed, list(rounds)))
+        return real(rounds, seed=seed, settings=settings)
+
+    monkeypatch.setattr(commands, "train_agents", spy)
+    assert train(setup, "agents") == 0
+    assert [seed for seed, _ in seen] == [0, 1, 2]
+    expected = split_rounds(corpus, "train")
+    assert all(rounds == expected for _, rounds in seen)
+    assert {half_of(r.game) for r in expected} == {"A", "B"}  # both halves
+
+
+def test_a_failed_agent_gate_exits_3_naming_the_condition(setup, monkeypatch, capsys):
+    assert train(setup) == 0
+
+    def chance_in_close(speaker, listener, rounds):
+        pattern = iter(([1.0, 0.0, 0.0] * len(rounds))[: len(rounds)])
+        return [next(pattern) if r.condition == "close" else 1.0 for r in rounds]
+
+    monkeypatch.setattr(commands, "agent_success", chance_in_close)
+    capsys.readouterr()
+    assert train(setup, "agents") == 3
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1 and err.startswith("agents failed")
+    assert "close" in err and "far" not in err and "split" not in err
+    gates = gates_of(setup)
+    assert gates["agents"]["passed"] is False  # the failed report is kept for the owner
+    assert gates["agents"]["by_condition"]["close"]["passed"] is False
+    assert gates["agents"]["by_condition"]["far"]["passed"] is True
+    assert gates["yardstick"]["scoring"]["passed"] is True
+    assert (setup / "messages" / "agents-seed0.pt").is_file()
+    capsys.readouterr()
+    assert train(setup, "translator") == 3
+    assert "agents" in capsys.readouterr().err
+
+
+def test_retraining_agents_removes_stale_downstream_parts_and_its_own_gate(setup):
+    assert train(setup) == 0
+    root = setup / "messages"
+    (root / "scores" / "development").mkdir(parents=True)
+    (root / "scores" / "development" / "x.json").write_text("{}")
+    (root / "scores" / "final").mkdir(parents=True)
+    (root / "scores" / "final" / "y.json").write_text("{}")
+    (root / "translator.json").write_text("{}")
+    (root / "translator.json.record.json").write_text("{}")
+    listener_bytes = (root / "listener-scoring.pt").read_bytes()
+    (root / "gates.json").write_text(json.dumps({**gates_of(setup), "agents": {"passed": True, "old": 1}}))
+    assert train(setup, "agents") == 0
+    assert not (root / "translator.json").exists() and not (root / "translator.json.record.json").exists()
+    assert not (root / "scores" / "development").exists()
+    assert (root / "scores" / "final" / "y.json").read_text() == "{}"
+    assert (root / "listener-scoring.pt").read_bytes() == listener_bytes
+    assert "old" not in gates_of(setup)["agents"]
+
+
+def test_a_killed_agents_step_leaves_no_passed_gate(setup, monkeypatch, capsys):
+    assert train(setup) == 0
+    assert train(setup, "agents") == 0
+    assert gates_of(setup)["agents"]["passed"] is True
+
+    def killed(rounds, *, seed, settings):
+        raise RuntimeError("killed")
+
+    monkeypatch.setattr(commands, "train_agents", killed)
+    with pytest.raises(RuntimeError, match="killed"):
+        train(setup, "agents")
+    assert "agents" not in gates_of(setup)
+    assert "yardstick" in gates_of(setup)
+    capsys.readouterr()
+    assert train(setup, "translator") == 3
+    assert "agents" in capsys.readouterr().err
 
 
 def test_agents_before_any_training_is_refused(setup, capsys):

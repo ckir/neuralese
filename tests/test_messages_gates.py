@@ -101,3 +101,56 @@ def test_yardstick_report_is_json_serialisable():
     import json
 
     json.dumps(report(Picker(hits=True)))
+
+
+def success_with(rate_by_condition, seeds=3, items=12):
+    """success[condition][seed][item]: the first round(rate * items) items are hits in every seed."""
+    return {
+        condition: [[1.0 if i < round(rate * items) else 0.0 for i in range(items)] for _ in range(seeds)]
+        for condition, rate in rate_by_condition.items()
+    }
+
+
+def test_agent_gate_passes_and_fails():
+    settings = Settings()
+    perfect = gates.agent_gate(success_with({"far": 1.0, "split": 1.0, "close": 1.0}), settings=settings)
+    assert perfect["passed"] is True
+    assert set(perfect) == {"passed", "by_condition"}
+    for condition in ("far", "split", "close"):
+        entry = perfect["by_condition"][condition]
+        assert set(entry) == {"success", "per_seed", "margin", "seed_figure", "item_figure", "passed"}
+        assert entry["success"] == 1.0 and entry["passed"] is True
+        assert entry["margin"] == pytest.approx(2 / 3)
+        assert entry["per_seed"] == [1.0, 1.0, 1.0]
+
+    chance = gates.agent_gate(success_with({"far": 1 / 3, "split": 1 / 3, "close": 1 / 3}), settings=settings)
+    assert chance["passed"] is False
+    assert [c for c, entry in chance["by_condition"].items() if not entry["passed"]] == ["far", "split", "close"]
+    assert all(len(entry["per_seed"]) == 3 for entry in chance["by_condition"].values())
+    assert chance["by_condition"]["far"]["success"] == pytest.approx(1 / 3)
+
+
+def test_agent_gate_names_the_failing_condition():
+    result = gates.agent_gate(success_with({"far": 1.0, "split": 1.0, "close": 1 / 3}), settings=Settings())
+    assert result["passed"] is False
+    assert [c for c, entry in result["by_condition"].items() if not entry["passed"]] == ["close"]
+    assert result["by_condition"]["far"]["passed"] is True
+
+
+def test_agent_gate_per_seed_and_seed_figure():
+    success = success_with({"far": 1.0, "split": 1.0, "close": 1.0})
+    success["far"][0] = [0.0] * 12
+    success["far"][1] = [1.0] * 6 + [0.0] * 6
+    entry = gates.agent_gate(success, settings=Settings())["by_condition"]["far"]
+    assert entry["per_seed"] == [0.0, 0.5, 1.0]
+    assert entry["success"] == pytest.approx(0.5)
+    assert entry["margin"] == pytest.approx(0.5 - 1 / 3)
+    assert entry["seed_figure"] == pytest.approx(1.0)
+    assert entry["passed"] is False  # the seeds disagree by more than the margin
+
+
+def test_agent_gate_is_json_serialisable_and_lists_conditions_in_order():
+    import json
+
+    result = gates.agent_gate(success_with({"close": 1.0, "far": 1.0, "split": 1.0}), settings=Settings())
+    assert list(json.loads(json.dumps(result))["by_condition"]) == ["far", "split", "close"]

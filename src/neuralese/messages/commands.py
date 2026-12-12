@@ -12,6 +12,7 @@ from pathlib import Path
 from neuralese import fetch, pins, records
 from neuralese.fetch import FetchError
 from neuralese.messages import gates
+from neuralese.messages.agents import agent_success, save_agents, train_agents
 from neuralese.messages.contexts import ContextError
 from neuralese.messages.corpus import CorpusLayoutError, build_inventory, load_corpus, split_rounds
 from neuralese.messages.listener import save_listener, train_listener
@@ -47,6 +48,18 @@ def listener_record(role: str, seed: int, half: str) -> records.StoredRecord:
         number_format="float32",
         code_version=code_version(),
         inputs={"corpus_sha256": pins.CORPUS_SHA256, "train_half": half},
+    )
+
+
+def agent_record(seed: int) -> records.StoredRecord:
+    return records.StoredRecord(
+        part_type="agents",
+        role="agents",
+        split="train",
+        seed=seed,
+        number_format="float32",
+        code_version=code_version(),
+        inputs={"corpus_sha256": pins.CORPUS_SHA256},
     )
 
 
@@ -157,6 +170,39 @@ def _train_listeners(root: Path) -> int:
     return 0
 
 
+def _train_agents(root: Path) -> int:
+    settings = current_settings()
+    corpus = load_corpus(corpus_path())
+    training = split_rounds(corpus, "train")
+    development = split_rounds(corpus, "development")
+    root.mkdir(parents=True, exist_ok=True)
+    _invalidate(root, "agents")
+
+    per_seed: list[list[float]] = []
+    for seed in settings.agent_seeds:
+        speaker, listener = train_agents(training, seed=seed, settings=settings)
+        save_agents(root / f"agents-seed{seed}.pt", speaker, listener, agent_record(seed))
+        per_seed.append(agent_success(speaker, listener, development))
+
+    success = {
+        condition: [[hit for hit, round_ in zip(hits, development) if round_.condition == condition] for hits in per_seed]
+        for condition in ("far", "split", "close")
+    }
+    report = gates.agent_gate(success, settings=settings)
+    _write_gates(root, {**_gates(root), "agents": report})
+    if not report["passed"]:
+        failing = [name for name, entry in report["by_condition"].items() if not entry["passed"]]
+        print(
+            f"agents failed: not better than chance in {', '.join(failing)} on development rounds."
+            " Stop and report to the owner.",
+            file=sys.stderr,
+        )
+        return 3
+    figures = ", ".join(f"{name} {entry['success']:.1%}" for name, entry in report["by_condition"].items())
+    print(f"agents passed: the listeners pick the target in {figures} of development rounds")
+    return 0
+
+
 def _run_step(root: Path, step: str) -> int:
     refusal = _refusal(root, step)
     if refusal is not None:
@@ -164,6 +210,8 @@ def _run_step(root: Path, step: str) -> int:
         return 3
     if step == "listeners":
         return _train_listeners(root)
+    if step == "agents":
+        return _train_agents(root)
     raise NotImplementedError(f"the {step} step is built in a later task")
 
 

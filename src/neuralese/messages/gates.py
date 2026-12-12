@@ -1,9 +1,10 @@
-"""The stop points of stage 2: the yardstick report (the agent gate arrives with the agents)."""
+"""The two stop points of stage 2: the yardstick report and the agent gate."""
 
 import torch
 
 from neuralese.messages.corpus import CONDITIONS, Round
 from neuralese.messages.settings import Settings
+from neuralese.scoring.compare import compare
 
 _BATCH = 1024
 _ORDER = ("far", "split", "close")  # CONDITIONS is a set; the report lists the conditions in this order
@@ -74,3 +75,33 @@ def yardstick_report(
         },
         "rounds": len(rounds),
     }
+
+
+def agent_gate(success: dict[str, list[list[float]]], *, settings: Settings) -> dict:
+    """Do the agents beat chance (1/3) in every condition?
+
+    `success[condition][s][i]` is 1.0 when seed s's listener picked round i's target. An item's score is
+    its mean over the seeds; the stage 1 comparison against a constant 1/3 decides each condition, with the
+    per-seed margins as the seed spread. `settings` is accepted for the interface.
+    """
+    by_condition = {}
+    for condition in _ORDER:
+        seeds = success[condition]
+        items = torch.tensor(seeds, dtype=torch.float64).mean(dim=0).tolist()
+        per_seed = [sum(scores) / len(scores) for scores in seeds]
+        comparison = compare(
+            "chance",
+            "baseline",
+            items,
+            [1 / 3] * len(items),
+            per_seed_scores=[mean - 1 / 3 for mean in per_seed],
+        )
+        by_condition[condition] = {
+            "success": comparison.translator,
+            "per_seed": per_seed,
+            "margin": comparison.margin,
+            "seed_figure": comparison.seed_figure,
+            "item_figure": comparison.item_figure,
+            "passed": comparison.passed,
+        }
+    return {"passed": all(entry["passed"] for entry in by_condition.values()), "by_condition": by_condition}
