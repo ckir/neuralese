@@ -37,6 +37,7 @@ TWOHOP_FETCH = (pins.TWOHOP_URL, pins.TWOHOP_SHA256, "TwoHopFact.csv")
 # --- _status_mb: kilobytes to megabytes, one decimal ------------------------------------------
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the /proc/self/status reader is Linux's")
 def test_status_mb_divides_kilobytes_by_1024_and_rounds_to_one_decimal(monkeypatch):
     # 102400 kB = 100 MB exactly; 1234 kB = 1.205078125 MB, which is 1.2 at one decimal
     status = "Name:\tpython\nVmHWM:\t  102400 kB\nVmRSS:\t    1234 kB\n"

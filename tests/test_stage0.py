@@ -2,7 +2,9 @@ import ctypes
 import dataclasses
 import hashlib
 import json
+import mmap
 import os
+import sys
 import types
 from pathlib import Path
 from unittest.mock import ANY
@@ -79,6 +81,30 @@ def test_status_mb_reads_the_proc_status_fields():
     assert resident > 0 and high_water >= resident
 
 
+def test_status_mb_follows_the_memory_the_process_touches():
+    # Megabytes on every platform: touching 256 MB raises resident memory by about that much, not by a
+    # thousandth (kB read as bytes) or a thousand times (bytes read as kB). Unmapping it lowers resident memory
+    # again while the high-water mark still covers it, which a "peak" that echoed the current figure would not.
+    before = stage0._status_mb("VmRSS")
+    size = 256 * 1024 * 1024
+    block = mmap.mmap(-1, size)  # an anonymous mapping: close() gives it back to the system at once
+    block[::4096] = b"\x01" * (size // 4096)  # one write per page makes every page resident
+    resident = stage0._status_mb("VmRSS")
+    block.close()
+    after, high_water = stage0._status_mb("VmRSS"), stage0._status_mb("VmHWM")
+    assert 200 <= resident - before < 400
+    assert after <= resident - 200
+    # The kernel's counters are batched, so Linux's VmHWM can trail VmRSS by a few hundred kB (measured: 650.4
+    # against 650.6); a peak that echoed the current figure would trail it by the whole 256 MB.
+    assert resident - 16 <= high_water < 64 * 1024
+
+
+def test_status_mb_refuses_a_field_it_does_not_know():
+    with pytest.raises(RuntimeError, match="VmNope"):
+        stage0._status_mb("VmNope")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="renames the process through Linux prctl and reads /proc")
 def test_status_mb_reads_the_fields_when_the_process_name_is_not_ascii():
     # The kernel copies the process name into the `Name:` line as raw bytes, e.g. when the
     # interpreter is started through a path like `.../pÿthon`. Rename this process to that

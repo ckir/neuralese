@@ -11,6 +11,7 @@ import errno
 import json
 import os
 import shutil
+import sys
 import uuid
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -384,8 +385,17 @@ def write_development(scores: Path, records: list[ScoreRecord], verdict: Message
 
 
 def _fsync(path: Path) -> None:
-    """Flush a file or a directory to disk."""
-    descriptor = os.open(path, os.O_RDONLY)
+    """Flush a file or a directory to disk (a directory only where it can be: Windows has no directory flush).
+
+    Windows flushes only a handle opened for writing (fsync there is FlushFileBuffers), so a file is opened
+    read-write there; the files flushed here are ones this module has just written and closed.
+    """
+    flags = os.O_RDONLY
+    if sys.platform == "win32":
+        if path.is_dir():
+            return
+        flags = os.O_RDWR
+    descriptor = os.open(path, flags)
     try:
         os.fsync(descriptor)
     finally:

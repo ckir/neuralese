@@ -1,0 +1,87 @@
+# The pre-commit hook and `just check` on Windows (Git Bash, which lefthook runs hooks with there) and macOS,
+# which the Linux development machine cannot run: scripts/platform-proof.sh in a throwaway clone. Not a required
+# check (ci.yml is); it runs when the toolchain changes, on main, and by hand.
+name: platforms
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/**
+      - lefthook.yml
+      - justfile
+      - pyproject.toml
+      - uv.lock
+      - .gitattributes
+      - .github/workflows/platforms.yml
+  pull_request:
+    paths:
+      - scripts/**
+      - lefthook.yml
+      - justfile
+      - pyproject.toml
+      - uv.lock
+      - .gitattributes
+      - .github/workflows/platforms.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    name: proof (${{ matrix.os }}) # not the matrix values: they hold URLs and hashes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            gitleaks: gitleaks_8.30.1_windows_x64.zip
+            sha256: d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e
+            # "<PyPI wheel URL> <its sha256 on PyPI>"
+            lefthook: https://files.pythonhosted.org/packages/3f/ac/006681926a87602b43fe34698d3a04bd50f750388bafee7bc1711a72cd64/lefthook-2.1.17-py3-none-win_amd64.whl fbf76ad507b6d77af021a818e897c9c8071a77566081def5e2242f68f55b8da8
+            just: https://files.pythonhosted.org/packages/fa/31/234039ddfd4fc10dc16679063d10848423fee6ab13aac3f5d8ce5d1d8b27/rust_just-1.58.0-py3-none-win_amd64.whl 145cea724b6d981422ad5357ac6fec53be62b8146ac67a3921c89a0db152887d
+          - os: macos-latest
+            gitleaks: gitleaks_8.30.1_darwin_arm64.tar.gz
+            sha256: b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5
+            lefthook: https://files.pythonhosted.org/packages/a2/22/02c06debb039dbfd3f7e5cfb0b3f81efa49b6271a2cf5887e717ac34b165/lefthook-2.1.17-py3-none-macosx_11_0_arm64.whl 8faa20d78977bb3c5176d04c151c19060280a47448f339e19c0a61be32c9f143
+            just: https://files.pythonhosted.org/packages/46/2f/d223d8d3f6e686365d7e0377c7df276dbb0afa407ed5749c654920906152/rust_just-1.58.0-py3-none-macosx_11_0_arm64.whl 95029add8ceab772ce9e3542fad9543d13d142513c7898987fd7ad1317090101
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Tools (the versions in .claude/recommended-tools.json)
+        run: |
+          if command -v sha256sum >/dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
+          wheels="$RUNNER_TEMP/wheels"
+          mkdir -p "$wheels"
+          cd "$wheels" # relative names, as for gitleaks: a Windows path's backslashes would confuse `$sum -c`
+          for wheel in "${{ matrix.lefthook }}" "${{ matrix.just }}"; do
+            set -- $wheel # the URL, then the sha256 PyPI publishes for that file
+            file=${1##*/}
+            curl -sSfL "$1" -o "$file"
+            echo "$2  $file" | $sum -c - # checked before uv reads it; neither wheel has dependencies
+            uv tool install --no-index --offline "./$file"
+          done
+          uv tool dir --bin >> "$GITHUB_PATH"
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          cd "$tools"
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/${{ matrix.gitleaks }}" -o "${{ matrix.gitleaks }}"
+          echo "${{ matrix.sha256 }}  ${{ matrix.gitleaks }}" | $sum -c -
+          case "${{ matrix.gitleaks }}" in
+            *.zip) uv run --no-project python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract('gitleaks.exe')" "${{ matrix.gitleaks }}" ;; # Git Bash has no unzip
+            *) tar -xzf "${{ matrix.gitleaks }}" gitleaks ;;
+          esac
+          echo "$tools" >> "$GITHUB_PATH"
+      - run: bash scripts/platform-proof.sh

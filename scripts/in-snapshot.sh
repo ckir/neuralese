@@ -17,21 +17,29 @@ repo=$(git rev-parse --show-toplevel)
 main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)
 if [ -n "${UV_PROJECT_ENVIRONMENT:-}" ]; then
     venv=$UV_PROJECT_ENVIRONMENT
-    case "$venv" in /*) ;; *) venv=$repo/$venv ;; esac # uv reads a relative value from the project root
+    case "$venv" in /* | [A-Za-z]:[\\/]*) ;; *) venv=$repo/$venv ;; esac # uv reads a relative value from the project root
 elif [ -e "$repo/.venv" ] || [ -L "$repo/.venv" ]; then # -L: a broken link is this checkout's, not a reason to fall back
     venv=$repo/.venv
 else
     venv=$main/.venv
+fi
+# Git Bash on Windows: work with the POSIX form of the path (C:\x or C:/x becomes /c/x, which PATH and the file
+# tests need), and hand native programs (git, uv) the Windows form.
+native() { printf '%s' "$1"; }
+if command -v cygpath >/dev/null 2>&1; then
+    venv=$(cygpath -u "$venv")
+    native() { cygpath -m "$1"; }
 fi
 if [ -L "$venv" ] && [ ! -e "$venv" ]; then
     # uv sync refuses to replace a dangling link (os error 17), so `just setup` alone would fail here.
     echo "in-snapshot.sh: $venv is a broken symlink; remove it, then run \`just setup\`" >&2
     exit 1
 fi
-export PATH="$venv/bin:$PATH"
+if [ -d "$venv/Scripts" ]; then bindir=$venv/Scripts; else bindir=$venv/bin; fi # uv's layout on Windows; elsewhere
+export PATH="$bindir:$PATH"
 tool=$1
 command -v uv >/dev/null || { echo "in-snapshot.sh: uv is not on PATH (see .claude/recommended-tools.json)" >&2; exit 1; }
-if [ "$tool" != uv ] && [ ! -x "$venv/bin/$tool" ]; then
+if [ "$tool" != uv ] && [ ! -x "$bindir/$tool" ] && [ ! -x "$bindir/$tool.exe" ]; then
     echo "in-snapshot.sh: no $tool in $venv; run \`just setup\` (installs the dev tools and the hook)" >&2
     exit 1
 fi
@@ -44,16 +52,16 @@ find "$parent/" -maxdepth 1 -name 'neuralese-snapshot.*' -mmin +60 -exec rm -rf 
 snapshot=$(mktemp -d "$parent/neuralese-snapshot.XXXXXX")
 trap 'rm -rf "$snapshot"' EXIT
 
-git checkout-index --all --prefix="$snapshot/"
+git checkout-index --all --prefix="$(native "$snapshot")/"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
-git init --quiet "$snapshot"
+git init --quiet "$(native "$snapshot")"
 cd "$snapshot"
 if [ "$tool" = ruff ]; then
     # Without any UV_* variable or uv.toml, which can change what the check inspects (UV_NO_DEV=1 makes it check
     # nothing) or what it expects (UV_PYTHON makes a correct environment look outdated).
     unset_uv=()
     for name in $(compgen -e); do case "$name" in UV_*) unset_uv+=(-u "$name") ;; esac; done
-    if ! out=$(env ${unset_uv[@]+"${unset_uv[@]}"} UV_PROJECT_ENVIRONMENT="$venv" \
+    if ! out=$(env ${unset_uv[@]+"${unset_uv[@]}"} UV_PROJECT_ENVIRONMENT="$(native "$venv")" \
         uv sync --no-config --locked --check --offline --inexact --only-group dev 2>&1); then
         printf '%s\n' "$out" >&2
         echo "in-snapshot.sh: the tools in $venv are not the ones the staged uv.lock pins, or uv.lock does not" \

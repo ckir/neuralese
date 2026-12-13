@@ -12,7 +12,8 @@ Everything runs on the CPU. Install with `uv sync`, run the tests with `uv run p
 commands as `uv run neuralese messages ...`. To work on the code, install [just](https://github.com/casey/just),
 [lefthook](https://github.com/evilmartians/lefthook) and [gitleaks](https://github.com/gitleaks/gitleaks) (the
 versions are in `.claude/recommended-tools.json`), then run `just setup` once (the dev tools and the
-pre-commit hook) and `just check` before pushing (every gate CI runs). Trained parts go under `artifacts/messages/` (or under the
+pre-commit hook) and `just check` before pushing (every gate CI runs). On Windows, use Git Bash. `just verify-gates`
+proves every gate on Linux; CI (`platforms.yml`) proves the hook and `just check` on macOS and Windows. Trained parts go under `artifacts/messages/` (or under the
 directory given with `--artifacts DIR`), which is not committed.
 
 ## Messages
