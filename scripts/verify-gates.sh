@@ -23,8 +23,8 @@ git config user.name verify-gates
 git config user.email verify-gates@example.invalid
 export UV_PROJECT_ENVIRONMENT="$work/venv"
 uv sync --locked --quiet || { echo "verify-gates: uv sync failed"; exit 2; }
+# A fingerprint of every file in the environment, to prove the hooks never change it.
 environment() { find "$UV_PROJECT_ENVIRONMENT" -path '*/__pycache__' -prune -o -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum; }
-environment_before=$(environment)
 
 failures=0
 pass() { printf '  ok    %s\n' "$1"; }
@@ -94,6 +94,9 @@ printf 'def test_planted_failure():\n    assert 1 == 2\n' > tests/test_zz_plante
 expect_block "tests: a failing test" "test_planted_failure" just test tests/test_zz_planted.py
 
 echo "Planted violations, git hooks:"
+reset_tree
+uv sync --locked --quiet # the just recipes above may have re-recorded the editable install; start the hooks from a synced state
+environment_before=$(environment)
 token="ghp_$(head -c 4096 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 36)"
 printf 'TOKEN = "%s"\n' "$token" > "$planted"
 git add "$planted"
@@ -145,6 +148,8 @@ uv lock --quiet || { echo "verify-gates: uv lock failed (network?), cannot plant
 git add pyproject.toml
 expect_block "pre-commit: a staged dependency whose new lock is not staged" "$drift" lefthook run pre-commit
 
+environment_after_hooks=$(environment)
+
 echo "Planted violations, history:"
 printf 'TOKEN = "%s"\n' "$token" > "$planted"
 git add "$planted"
@@ -152,10 +157,10 @@ git commit --quiet --no-verify -m planted
 expect_block "secrets: a committed secret in the history" "github-pat" just secrets
 
 echo "Side effects:"
-if [ "$(environment)" = "$environment_before" ]; then
-    pass "the virtual environment is unchanged (every file, hashed)"
+if [ "$environment_after_hooks" = "$environment_before" ]; then
+    pass "the git hooks left the virtual environment unchanged (every file, hashed)"
 else
-    fail "the virtual environment changed during the run"
+    fail "the virtual environment changed while the git hooks ran"
 fi
 
 if [ "$failures" -gt 0 ]; then
