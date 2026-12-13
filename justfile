@@ -1,4 +1,5 @@
-# Developer commands. `just` lists them; `just check` runs every gate CI runs.
+# Developer commands. `just` lists them; `just check` runs every gate type CI runs (CI also runs the tests on
+# each supported Python version).
 # `--locked`: a pyproject.toml change that uv.lock does not reflect fails here, as in CI, instead of
 # silently rewriting uv.lock (run `uv lock` to update it on purpose).
 

@@ -1,47 +1,29 @@
 # Git hooks. Install once with `just setup` (or `lefthook install`).
 #
-# A hook can only read files on disk, but a commit is what is in the index and a push is what is committed.
-# So each check either reads the staged/committed content itself, or first refuses when the files it reads
-# differ from what is being committed or pushed (stage or stash the rest, then retry). CI (ci.yml) checks
-# the pushed commit itself and is the authority; these hooks are the fast early warning.
-# pre-commit stays well under 2 s; pre-push adds the type check (a few seconds); the full test suite runs in
-# `just check` and CI. `uv run --frozen` never rewrites uv.lock from a hook.
+# A commit is what is staged and a push is what is committed, not what is on disk. So the checks that read
+# files run inside a temporary copy of the staged index (pre-commit) or of each pushed commit (pre-push),
+# made by scripts/in-snapshot.sh: unstaged edits, a partial `git add -p` and untracked files cannot change
+# their result. CI (ci.yml) checks the pushed commit itself and is the authority; these hooks are the fast
+# early warning. pre-commit stays around a second; pre-push adds the type check (a few seconds); the full
+# test suite runs in `just check` and CI. `uv run --frozen` never rewrites uv.lock from a hook.
 
 pre-commit:
   parallel: true
   commands:
-    staged-is-what-is-checked:
-      glob: "{*.py,pyproject.toml}"
-      run: |
-        partial=$(git diff --name-only -- {staged_files})
-        if [ -n "$partial" ]; then
-          echo "these staged files also have unstaged changes, so the hooks would check the wrong content:"
-          echo "$partial"
-          exit 1
-        fi
     ruff-check:
       glob: "{*.py,pyproject.toml}"
-      run: uv run --frozen ruff check --force-exclude {staged_files}
+      run: bash scripts/in-snapshot.sh index uv run --frozen --project "$PWD" ruff check --force-exclude {staged_files}
     ruff-format:
       glob: "*.py"
-      run: uv run --frozen ruff format --check --force-exclude {staged_files}
+      run: bash scripts/in-snapshot.sh index uv run --frozen --project "$PWD" ruff format --check --force-exclude {staged_files}
     secrets:
       run: gitleaks git --staged --no-banner --redact --verbose .
     lock:
       glob: "{pyproject.toml,uv.lock}"
-      # The staged pyproject.toml and uv.lock, not the files on disk.
-      run: |
-        d=$(mktemp -d)
-        trap 'rm -rf "$d"' EXIT
-        git show :pyproject.toml > "$d/pyproject.toml" && git show :uv.lock > "$d/uv.lock" && uv lock --check --project "$d"
+      run: bash scripts/in-snapshot.sh index uv lock --check --project .
 
 pre-push:
   commands:
     types:
-      # ty reads src/ and pyproject.toml on disk, so they must be exactly the commit being pushed (HEAD).
-      run: |
-        if ! git diff --quiet HEAD -- src pyproject.toml || [ -n "$(git ls-files --others --exclude-standard -- src)" ]; then
-          echo "src/ or pyproject.toml differs from HEAD; commit or stash it so the type check sees what you push"
-          exit 1
-        fi
-        uv run --frozen ty check
+      use_stdin: true # git's list of pushed refs
+      run: bash scripts/pre-push-types.sh

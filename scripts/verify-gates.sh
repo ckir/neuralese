@@ -56,6 +56,8 @@ expect_block() {
 planted=src/neuralese/_planted_violation.py
 add_dependency() { sed -i 's/^dependencies = \[/dependencies = [\n    "six",/' pyproject.toml; }
 drift="needs to be updated"   # uv's own words for a lock that does not match pyproject.toml
+# push_hook <commit>: run the pre-push hook as git does when pushing <commit> to refs/heads/planted.
+push_hook() { printf 'refs/heads/planted %s refs/heads/planted %s\n' "$(git rev-parse "$1")" "$(printf '0%.0s' {1..40})" | lefthook run pre-push; }
 
 echo "Clean tree:"
 expect_pass "just lock" just lock
@@ -63,7 +65,7 @@ expect_pass "just lint" just lint
 expect_pass "just types" just types
 expect_pass "just secrets" just secrets
 expect_pass "pre-commit hook (nothing staged)" lefthook run pre-commit
-expect_pass "pre-push hook" lefthook run pre-push
+expect_pass "pre-push hook (HEAD pushed)" push_hook HEAD
 
 echo "Planted violations, just:"
 printf 'import os\n' > "$planted"
@@ -107,27 +109,53 @@ expect_block "pre-commit: a staged unformatted file" "_planted_violation.py" lef
 printf 'import os\n' > "$planted"
 git add "$planted"
 printf 'X = 1\n' > "$planted"
-expect_block "pre-commit: a staged error hidden by an unstaged fix" "_planted_violation.py" lefthook run pre-commit
+expect_block "pre-commit: a staged error with an unstaged fix on disk" "F401" lefthook run pre-commit
+
+printf 'X = 1\n' > "$planted"
+git add "$planted"
+printf 'import os\n' > "$planted"
+expect_pass "pre-commit hook (clean staged file, unstaged error on disk)" lefthook run pre-commit
+reset_tree
+
+printf 'X = 1\n' > "$planted"
+git add "$planted"
+sed -i 's/^line-length = 120$/line-length = 300/' pyproject.toml
+printf 'X = "%s"\n' "$(printf 'a%.0s' {1..150})" > "$planted"
+git add "$planted"
+expect_block "pre-commit: a long line passed only by an unstaged config edit" "E501" lefthook run pre-commit
 
 add_dependency
 git add pyproject.toml
 expect_block "pre-commit: a staged dependency without a lock" "$drift" lefthook run pre-commit
 
 add_dependency
-uv lock --quiet
+uv lock --quiet || { echo "verify-gates: uv lock failed (network?), cannot plant an updated lock"; exit 2; }
 git add pyproject.toml
 expect_block "pre-commit: a staged dependency whose new lock is not staged" "$drift" lefthook run pre-commit
 
 printf 'X: int = "a"\n' > "$planted"
 git add "$planted"
 git commit --quiet --no-verify -m planted
-expect_block "pre-push: a committed type error" "invalid-assignment" lefthook run pre-push
+expect_block "pre-push: a committed type error" "invalid-assignment" push_hook HEAD
 
 printf 'X: int = "a"\n' > "$planted"
 git add "$planted"
 git commit --quiet --no-verify -m planted
 printf 'X: int = 1\n' > "$planted"
-expect_block "pre-push: a committed type error hidden by an uncommitted fix" "differs from HEAD" lefthook run pre-push
+expect_block "pre-push: a committed type error with an uncommitted fix on disk" "invalid-assignment" push_hook HEAD
+
+printf 'X: int = "a"\n' > "$planted"
+git add "$planted"
+git commit --quiet --no-verify -m planted
+git branch --quiet --force planted-branch HEAD
+git reset --quiet --hard "$head"
+expect_block "pre-push: a type error on a branch that is not checked out" "invalid-assignment" push_hook planted-branch
+git branch --quiet --delete --force planted-branch
+
+printf 'X: int = "a"\n' > "$planted"
+expect_pass "pre-push hook (an uncommitted type error on disk is not pushed)" push_hook HEAD
+reset_tree
+expect_pass "pre-push hook (deleting a remote branch)" sh -c 'printf "(delete) %s refs/heads/gone %s\n" "$(printf "0%.0s" $(seq 40))" "$(git rev-parse HEAD)" | lefthook run pre-push'
 
 echo "Planted violations, history:"
 printf 'TOKEN = "%s"\n' "$token" > "$planted"
