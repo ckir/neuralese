@@ -29,7 +29,9 @@ fail() { printf '  FAIL  %s\n' "$1"; failures=$((failures + 1)); }
 expect_pass() {
     local label=$1; shift
     if out=$("$@" 2>&1); then pass "$label"; else
-        fail "$label FAILED:"; printf '%s\n' "$out" | tail -15 | sed 's/^/        /'
+        fail "$label FAILED:"
+        printf '%s\n' "$out" | grep -E '^(FAILED|ERROR) ' | sed 's/^/        /' # every failing test, not just the tail
+        printf '%s\n' "$out" | tail -15 | sed 's/^/        /'
     fi
 }
 
