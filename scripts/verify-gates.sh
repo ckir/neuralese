@@ -6,8 +6,9 @@
 # tree (a gate that already fails proves nothing when it fails again), then plants one violation, runs the
 # gate the way `just` and the git pre-commit hook run it, and requires that it FAILS and names the planted violation.
 # A planted secret is generated at run time, so no secret-shaped text is ever committed here.
-# Needs network (uv sync, and uv lock of a planted dependency) and takes a few minutes. GNU/Linux tools
-# (sed -i, find -mmin).
+# Needs network (uv sync, and uv lock of a planted dependency) and takes a few minutes. Linux only (GNU sed -i,
+# sha256sum, symlinks); on Windows and macOS, scripts/platform-proof.sh proves the hook and `just check` (CI runs
+# it there in platforms.yml).
 set -uo pipefail
 
 repo=$(git rev-parse --show-toplevel)

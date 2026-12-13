@@ -1,0 +1,73 @@
+# The pre-commit hook and `just check` on Windows (Git Bash, which lefthook runs hooks with there) and macOS,
+# which the Linux development machine cannot run: scripts/platform-proof.sh in a throwaway clone. Not a required
+# check (ci.yml is); it runs when the toolchain changes, on main, and by hand.
+name: platforms
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/**
+      - lefthook.yml
+      - justfile
+      - pyproject.toml
+      - uv.lock
+      - .gitattributes
+      - .github/workflows/platforms.yml
+  pull_request:
+    paths:
+      - scripts/**
+      - lefthook.yml
+      - justfile
+      - pyproject.toml
+      - uv.lock
+      - .gitattributes
+      - .github/workflows/platforms.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            gitleaks: gitleaks_8.30.1_windows_x64.zip
+            sha256: d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e
+          - os: macos-latest
+            gitleaks: gitleaks_8.30.1_darwin_arm64.tar.gz
+            sha256: b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Tools (the versions in .claude/recommended-tools.json)
+        run: |
+          uv tool install lefthook==2.1.17
+          uv tool install rust-just==1.58.0
+          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          cd "$tools"
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/${{ matrix.gitleaks }}" -o "${{ matrix.gitleaks }}"
+          if command -v sha256sum >/dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
+          echo "${{ matrix.sha256 }}  ${{ matrix.gitleaks }}" | $sum -c -
+          case "${{ matrix.gitleaks }}" in
+            *.zip) unzip -q "${{ matrix.gitleaks }}" gitleaks.exe ;;
+            *) tar -xzf "${{ matrix.gitleaks }}" gitleaks ;;
+          esac
+          echo "$tools" >> "$GITHUB_PATH"
+      - run: bash scripts/platform-proof.sh
