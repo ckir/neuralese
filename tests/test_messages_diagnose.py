@@ -9,11 +9,12 @@ import torch
 from neuralese.messages import commands
 from neuralese.messages.agents import save_agents
 from neuralese.messages.baselines import direct, direct_pool
-from neuralese.messages.corpus import half_of, split_rounds
+from neuralese.messages.contexts import round_contexts, single_thread
+from neuralese.messages.corpus import build_inventory, half_of, split_rounds
 from neuralese.messages.items import speaker_messages
 from neuralese.messages.listener import save_listener
 from neuralese.messages.score import RECORD_CONDITIONS
-from neuralese.messages.translate import MEASURES, save_translator
+from neuralese.messages.translate import MEASURES, condition_rows, match_chunks, save_translator, seed_vectors
 from tests.test_messages_score import SETTINGS, by_what, run, world  # noqa: F401  (world is the shared fixture)
 
 SCRIPT = Path(__file__).resolve().parent.parent / "docs" / "measurements" / "stage2" / "diagnose.py"
@@ -174,6 +175,49 @@ def test_vocabulary_shares_and_listener_gap_are_reported_for_every_english(world
                 assert diagnosed["listener_gap"][name][measure][condition] == (
                     scores["translator_listener"][name][measure][condition] - scores["scoring"][name][measure][condition]
                 )
+
+
+def test_diagnose_scoring_listener_hears_its_own_matched_descriptions(world, diagnosed):
+    """`translator_matched_by_scoring_listener` is belief matching with the SCORING listener, not the translator's.
+
+    Oracle: match every development round with the scoring listener (library calls only, outside the script) and
+    read the chosen descriptions from the inventory. The two listeners are trained on different halves with
+    different seeds, so their matches differ somewhere; assert that too, so the test cannot pass vacuously.
+    """
+    rounds = split_rounds(world["corpus"], "development")
+    inventory = list(world["translator"]["inventory"])
+    longest = build_inventory(split_rounds(world["corpus"], "train", half="A"), min(SETTINGS.inventory_grid))
+    with single_thread():
+        contexts = [round_contexts(r, "translate", settings=SETTINGS) for r in rounds]
+    colours = torch.tensor([[context.colours for context in row] for row in contexts])
+    seeds = sorted(world["agents"])
+    vectors = {seed: seed_vectors(world["agents"][seed][0], rounds, seed, condition_rows(rounds)) for seed in seeds}
+
+    def matched(listener):
+        _, chosen = match_chunks(
+            listener, listener.encode_text(longest), world["agents"], vectors, colours, {"inventory": len(inventory)},
+            floor=SETTINGS.probability_floor,
+        )
+        return {seed: [inventory[i] for i in chosen["inventory"][seed]["real"].tolist()] for seed in seeds}
+
+    by_scoring = matched(world["scoring_listener"])
+    by_translator = matched(world["translator_listener"])
+    assert any(by_scoring[seed] != by_translator[seed] for seed in seeds), "the two listeners match alike: vacuous"
+    english = diagnosed["englishes"]
+    for seed in seeds:
+        assert english["translator_matched_by_scoring_listener"][seed] == by_scoring[seed]
+        assert english["translator_no_decline"][seed] == by_translator[seed]
+
+
+def test_masked_mean_is_the_mean_of_the_selected_scores():
+    # [seeds, rounds] scores and a mask picking 0.5, 2.0, 2.5, 3.0 -> (0.5 + 2.0 + 2.5 + 3.0) / 4 = 8.0 / 4 = 2.0
+    scores = torch.tensor([[0.5, 1.5, 2.0], [4.0, 2.5, 3.0]])
+    mask = torch.tensor([[True, False, True], [False, True, True]])
+    result = diagnose_script._masked_mean(scores, mask)
+    assert isinstance(result, float) and result == 2.0
+    # a single selected value is itself, and nothing selected is None (not 0.0)
+    assert diagnose_script._masked_mean(scores, torch.tensor([[False, False, False], [True, False, False]])) == 4.0
+    assert diagnose_script._masked_mean(scores, torch.zeros_like(mask)) is None
 
 
 # --- main on stored parts --------------------------------------------------------------------------------
