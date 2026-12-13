@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import shutil
+import warnings
 from pathlib import Path
 
 import pytest
@@ -998,6 +999,20 @@ def test_score_records_stamp_the_stored_part_records(scorable, trained_root):
         assert model["translator_listener"]["code_version"] == code_version()
 
 
+def test_score_shows_each_stale_part_warning_once(scorable):
+    root = scorable / "messages"
+    parts = [f"agents-seed{seed}.pt" for seed in TINY.agent_seeds] + ["listener-translator.pt", "listener-scoring.pt", "translator.json"]
+    for name in parts:  # every stored part is stamped as made by another version of the code
+        path = root / f"{name}.record.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "code_version": "0000000"}))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert score_cmd(scorable) == 0
+    # a part's loader warns once; reading its stored record again for the verdict's stamp must not warn a second time
+    stale = [str(w.message).split(": made by code version")[0] for w in caught if issubclass(w.category, records.RecordWarning)]
+    assert sorted(stale) == sorted(str(root / name) for name in parts)
+
+
 def test_final_twice_is_refused_before_computing(scorable, monkeypatch, capsys):
     calls = []
     stub_score(monkeypatch, calls)
@@ -1193,6 +1208,29 @@ def test_translate_runs_at_the_pinned_thread_count(scorable, monkeypatch, capsys
     assert torch.get_num_threads() == before
 
 
+def test_translate_runs_the_speaker_at_the_pinned_thread_count(scorable, monkeypatch, capsys):
+    from neuralese.messages.agents import Speaker
+
+    monkeypatch.setattr(commands, "current_settings", lambda: dataclasses.replace(TINY, compute_threads=3))
+    counts = []
+    real = Speaker.forward
+
+    def spy(self, colours, target):
+        counts.append(torch.get_num_threads())
+        return real(self, colours, target)
+
+    monkeypatch.setattr(Speaker, "forward", spy)
+    before = torch.get_num_threads()
+    torch.set_num_threads(2)  # the caller's count is not the pinned 3, so "inside the pin" cannot be the caller's own count
+    try:
+        code, out, err = run_translate(scorable, capsys, *with_round(FAR))  # no --vector: the speaker produces the message
+        assert (code, err) == (0, "")
+        assert counts == [3]  # one speaker call, made inside the pin
+        assert torch.get_num_threads() == 2  # the caller's count is back
+    finally:
+        torch.set_num_threads(before)
+
+
 def test_translate_without_a_vector_gives_the_speaker_the_round_in_its_keyed_order(scorable, monkeypatch, capsys):
     from neuralese.messages.agents import Speaker
     from neuralese.messages.contexts import Context, shuffled
@@ -1368,6 +1406,23 @@ def test_translate_rejects_bad_vectors_and_rounds(scorable, capsys, flags, reaso
     assert reason in message
 
 
+@pytest.mark.parametrize(
+    ("colour", "reason"),
+    [
+        ([359, 80, 50], None),  # the largest hue (HUE_MAX is 359) is in range
+        ([10, -1, 50], "the saturation of colour 0 is -1; a saturation is 0 to 100"),  # one below the smallest saturation is not
+    ],
+)
+def test_translate_vector_bounds_at_the_exact_edges(scorable, capsys, colour, reason):
+    # colour 0 is the target; hue 359 is 131 and 109 degrees from hues 130 and 250, so the round is "far" when it is valid
+    given = {"colours": [colour, [130, 80, 50], [250, 80, 50]], "target": 0}
+    if reason is None:
+        code, out, err = run_translate(scorable, capsys, *with_round(given))
+        assert (code, err) == (0, "") and "condition: far" in out
+    else:
+        assert one_line_error(*run_translate(scorable, capsys, *with_round(given))) == reason
+
+
 @pytest.mark.parametrize("flags", [(), ("--json",)])
 def test_translate_a_vector_too_large_to_match_is_an_input_error(scorable, capsys, flags):
     huge = json.dumps([3e38, -3e38, *[3e38] * (TINY.message_width - 2)])  # finite in float32, but its beliefs are NaN
@@ -1491,6 +1546,16 @@ def test_translate_with_a_mistyped_verdict_is_a_known_error(scorable, capsys, ch
     stored_verdict(scorable, "development", **changes)
     code, out, err = run_translate(scorable, capsys, *with_round(FAR))
     assert code == 3 and out == "" and err.count("\n") == 1 and "is unreadable" in err
+
+
+@pytest.mark.parametrize("text", ["{}", "[]"])
+def test_translate_with_a_verdict_that_is_not_a_full_object_is_a_known_error(scorable, capsys, text):
+    # `{}` has no translator_sha256 (a KeyError on lookup) and `[]` is not indexable by name (a TypeError): both are known errors
+    path = stored_verdict(scorable, "development")
+    path.write_text(text)
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert code == 3 and out == "" and err.count("\n") == 1 and "Traceback" not in err
+    assert f"{path} is unreadable" in err
 
 
 def test_translate_shows_a_well_formed_stored_verdict(scorable, capsys):
