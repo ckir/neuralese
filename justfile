@@ -3,10 +3,11 @@
 default:
     @just --list
 
-# Install the dev tools into .venv and the git hooks (lefthook.yml).
+# Install the dev tools into .venv and the git hooks (lefthook.yml); git blame skips the formatting commits.
 setup:
     uv sync
     lefthook install
+    git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 # Rewrite the code to the house style (format, then the lint rules ruff can fix safely).
 fmt:
