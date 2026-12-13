@@ -11,10 +11,10 @@ they are tracked debt in the anomalies log. Add new entries under a dated headin
   token ids, not prompts, so `tests/test_replay.py` looks predictions up by the prompt today's code builds.
   Compensation: `tests/test_examples.py::test_trailing_period_is_not_doubled` and the other prefix tests pin
   the line text; rebuilt prefixes reproduced 288 of 288 recorded predictions on CPU
-  (`docs/measurements/2026-12-stage0-gpu.md`). Anchor: `src/neuralese/thoughts/examples.py:96`.
+  (`docs/measurements/2026-12-stage0-gpu.md`). Anchor: `src/neuralese/thoughts/examples.py:99`.
 - **Dropping `re.escape` in `names_in_text` changes no decision on the real data** (the replay stays green).
   Compensation: `tests/test_names.py::test_names_in_text_needs_a_boundary_on_each_side_and_escapes_the_name`.
-  Anchor: `src/neuralese/thoughts/names.py:48`.
+  Anchor: `src/neuralese/thoughts/names.py:63`.
 - **`add_special_tokens=False` in `first_tokens` is not tested.** Both pinned tokenizers add no token either
   way (measured 2026-12-12: Qwen `[12095]` and Pythia `[7785]` for " Paris" with and without). Compensation:
   the model pins in `src/neuralese/pins.py:17-20`; re-open this entry if a model is added there. Anchor:
@@ -36,14 +36,14 @@ they are tracked debt in the anomalies log. Add new entries under a dated headin
   0.2). The likely cause, not yet read in the source, is that transformers splits a batch into packed
   sequences where `position_ids` restart at 0. Compensation: the explicit mask stays, and
   `tests/test_model.py::test_batched_logits_match_single_not_just_the_top_token` catches any change that
-  does alter the logits. Re-open on a transformers upgrade. Anchor: `src/neuralese/thoughts/model.py:243`.
+  does alter the logits. Re-open on a transformers upgrade. Anchor: `src/neuralese/thoughts/model.py:252`.
 - **Dropping `padding_side="left"` from the batched tokenizer call is not observable**: `load_model` sets
-  the tokenizer's padding side to left (`src/neuralese/thoughts/model.py:79`), and so does the test
+  the tokenizer's padding side to left (`src/neuralese/thoughts/model.py:82`), and so does the test
   fixture. Compensation: that line and the batch tests in `tests/test_model.py`. Anchor:
-  `src/neuralese/thoughts/model.py:234`.
+  `src/neuralese/thoughts/model.py:243`.
 - **The final-test refusal race in `run_count` is not driven**: if the marker appears between the check and
   its creation, only the message differs. Compensation: the marker is created with mode `"x"`, so the second
-  run still stops (`src/neuralese/stage0.py:416`). Anchor: `src/neuralese/stage0.py:418-420`.
+  run still stops (`src/neuralese/stage0.py:421`). Anchor: `src/neuralese/stage0.py:423-425`.
 
 ## 2026-12-13 (test audit of feat/stage2-messages)
 
@@ -52,12 +52,12 @@ they are tracked debt in the anomalies log. Add new entries under a dated headin
   corpus (47,041 rounds; `src/neuralese/fetch.py:38-39` returns the cached file only when its SHA-256
   matches, and a download that does not match is refused), so every condition has far more than two rounds.
   Compensation: that pin, and the refusal itself raising a `ValueError` that names the condition and the
-  count. Anchors: `src/neuralese/messages/score.py:216`, `src/neuralese/messages/translate.py:303`,
+  count. Anchors: `src/neuralese/messages/score.py:219`, `src/neuralese/messages/translate.py:307`,
   `docs/measurements/stage2/diagnose.py:164`.
 - **`_check_vocabulary` is not driven through `translate_vector`, `calibrate` or `score_split`** (it is
   pinned through `items.py`). Every caller gets its listener and vocabulary as one pair from
   `load_listener`, which builds the listener from that same vocabulary
   (`src/neuralese/messages/listener.py:133-137`), so a mismatched pair cannot reach these paths.
-  Compensation: that construction, and the same check in `items.py:78`, pinned by
-  `tests/test_messages_items.py:76` (`pytest.raises(ValueError, match="vocabulary")`). Anchor:
+  Compensation: that construction, and the same check in `items.py:83`, pinned by
+  `tests/test_messages_items.py:81` (`pytest.raises(ValueError, match="vocabulary")`). Anchor:
   `src/neuralese/messages/translate.py:90`.
