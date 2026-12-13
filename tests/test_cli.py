@@ -98,3 +98,49 @@ def test_cli_every_command_has_a_device_option_defaulting_to_auto():
         assert parser.parse_args(["stage0", action, *extra]).device == "auto", action
         for choice in ("auto", "cpu", "cuda"):
             assert parser.parse_args(["stage0", action, *extra, "--device", choice]).device == choice, (action, choice)
+
+
+def test_cli_messages_without_action_prints_usage_and_returns_2(capsys):
+    assert cli.main(["messages"]) == 2
+    output = capsys.readouterr().out
+    assert "usage" in output.lower()
+    assert "messages" in output
+
+
+def test_cli_existing_stage0_parsing_is_unchanged(capsys):
+    parser, groups = cli._build_parser()
+    assert set(groups) == {"stage0", "messages"}
+    assert parser.parse_args(["stage0", "check"]).handler == "run_check"
+    assert cli.main(["stage0"]) == 2
+    output = capsys.readouterr().out
+    assert "usage" in output.lower()
+    assert "stage0" in output
+
+
+def test_cli_messages_train_parses_step_and_artifacts():
+    import pytest
+
+    parser, _ = cli._build_parser()
+    default = parser.parse_args(["messages", "train"])
+    assert (default.group, default.action, default.handler) == ("messages", "train", "run_train")
+    assert (default.step, default.artifacts) == ("all", "artifacts")
+    for step in ("listeners", "agents", "translator", "all"):
+        assert parser.parse_args(["messages", "train", "--step", step]).step == step
+    assert parser.parse_args(["messages", "train", "--artifacts", "out"]).artifacts == "out"
+    with pytest.raises(SystemExit) as stopped:
+        parser.parse_args(["messages", "train", "--step", "scores"])
+    assert stopped.value.code == 2
+
+
+def test_cli_messages_translate_parses_round_vector_seed_json_and_artifacts():
+    import pytest
+
+    parser, _ = cli._build_parser()
+    default = parser.parse_args(["messages", "translate"])
+    assert (default.group, default.action, default.handler) == ("messages", "translate", "run_translate")
+    assert (default.round, default.vector, default.seed, default.json, default.artifacts) == (None, None, 0, False, "artifacts")
+    args = parser.parse_args(["messages", "translate", "--round", "{}", "--vector", "[]", "--seed", "2", "--json", "--artifacts", "x"])
+    assert (args.round, args.vector, args.seed, args.json, args.artifacts) == ("{}", "[]", 2, True, "x")
+    with pytest.raises(SystemExit) as stopped:
+        parser.parse_args(["messages", "translate", "--seed", "one"])
+    assert stopped.value.code == 2

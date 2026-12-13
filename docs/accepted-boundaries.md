@@ -44,3 +44,20 @@ they are tracked debt in the anomalies log. Add new entries under a dated headin
 - **The final-test refusal race in `run_count` is not driven**: if the marker appears between the check and
   its creation, only the message differs. Compensation: the marker is created with mode `"x"`, so the second
   run still stops (`src/neuralese/stage0.py:416`). Anchor: `src/neuralese/stage0.py:418-420`.
+
+## 2026-12-13 (test audit of feat/stage2-messages)
+
+- **The "fewer than two development rounds in a condition" refusal is not driven** in `score_split`,
+  `calibrate` or the diagnostics script. The real development split comes only from the checksum-pinned
+  corpus (47,041 rounds; `src/neuralese/fetch.py:38-39` returns the cached file only when its SHA-256
+  matches, and a download that does not match is refused), so every condition has far more than two rounds.
+  Compensation: that pin, and the refusal itself raising a `ValueError` that names the condition and the
+  count. Anchors: `src/neuralese/messages/score.py:216`, `src/neuralese/messages/translate.py:303`,
+  `docs/measurements/stage2/diagnose.py:164`.
+- **`_check_vocabulary` is not driven through `translate_vector`, `calibrate` or `score_split`** (it is
+  pinned through `items.py`). Every caller gets its listener and vocabulary as one pair from
+  `load_listener`, which builds the listener from that same vocabulary
+  (`src/neuralese/messages/listener.py:133-137`), so a mismatched pair cannot reach these paths.
+  Compensation: that construction, and the same check in `items.py:78`, pinned by
+  `tests/test_messages_items.py:76` (`pytest.raises(ValueError, match="vocabulary")`). Anchor:
+  `src/neuralese/messages/translate.py:90`.
