@@ -1,4 +1,5 @@
 import pytest
+import torch
 
 from neuralese.messages import gates
 from neuralese.messages.corpus import Round
@@ -154,3 +155,54 @@ def test_agent_gate_is_json_serialisable_and_lists_conditions_in_order():
 
     result = gates.agent_gate(success_with({"close": 1.0, "far": 1.0, "split": 1.0}), settings=Settings())
     assert list(json.loads(json.dumps(result))["by_condition"]) == ["far", "split", "close"]
+
+
+class Chooser:
+    """A stand-in listener that picks the colour index named for each description, whatever the colours."""
+
+    def __init__(self, picks):
+        self.picks = picks
+
+    def __call__(self, descriptions, colours):
+        logits = torch.zeros(len(descriptions), 3)
+        for row, description in enumerate(descriptions):
+            logits[row, self.picks[description]] = 1.0
+        return logits
+
+
+def test_yardstick_agreement_counts_listener_picks():
+    # (condition, target, clicked, description, listener pick, listener agrees with the click?)
+    #   far   t0 c0 "p0" pick 0 -> agrees     split t2 c2 "p2" pick 0 -> disagrees
+    #   far   t1 c2 "p1" pick 2 -> agrees     close t1 c1 "p3" pick 1 -> agrees
+    #   close t0 c0 "p4" pick 1 -> disagrees
+    rounds = [
+        make_round("far", 0, 0, "p0"),
+        make_round("far", 1, 2, "p1", correct=False),
+        make_round("split", 2, 2, "p2"),
+        make_round("close", 1, 1, "p3"),
+        make_round("close", 0, 0, "p4"),
+    ]
+    listener = Chooser({"p0": 0, "p1": 2, "p2": 0, "p3": 1, "p4": 1})
+    result = report(listener, rounds=rounds)
+    # Agreement = share of rounds where pick == clicked: 3/5 overall, far 2/2, split 0/1, close 1/2.
+    assert result["agreement_with_human_clicks"] == {"overall": 0.6, "far": 1.0, "split": 0.0, "close": 0.5}
+    # It is neither the humans' own accuracy (clicked == target: 4/5) nor the listener's (pick == target: 2/5).
+    assert result["accuracy"] == pytest.approx(0.4)
+    assert result["by_condition"] == {"far": 0.5, "split": 0.0, "close": 0.5}
+
+
+def test_agent_gate_item_figure_averages_over_seeds():
+    # Four seeds, two items; each item is hit by exactly two seeds, so every item's mean over the seeds is
+    # 1/2 and the per-item differences from chance (1/3) are the one constant 1/6. A bootstrap over equal
+    # values has no spread: the item figure is exactly 0, the margin 1/6 beats it, and the gate passes.
+    # (Over the 8 flattened values the figure would be about 0.33, above the margin, and the gate would fail.)
+    seeds = [[1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [0.0, 1.0]]
+    result = gates.agent_gate({condition: seeds for condition in ("far", "split", "close")}, settings=Settings())
+    assert result["passed"] is True
+    for condition in ("far", "split", "close"):
+        entry = result["by_condition"][condition]
+        assert entry["item_figure"] == pytest.approx(0.0, abs=1e-12)
+        assert entry["seed_figure"] == 0.0
+        assert entry["success"] == pytest.approx(0.5)
+        assert entry["margin"] == pytest.approx(1 / 6)
+        assert entry["passed"] is True
