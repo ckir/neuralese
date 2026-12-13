@@ -49,7 +49,9 @@ _UNUSED_WEIGHTS = ["*.bin", "*.h5", "*.msgpack", "*.onnx", "*.ot", "*.tflite"]
 
 def _status_mb(field: str) -> float:
     """A memory field of /proc/self/status (`VmRSS`: resident now, `VmHWM`: its high-water mark), in MB."""
-    with open("/proc/self/status", encoding="ascii") as handle:
+    # The `Name:` line is the process name as raw bytes (any bytes, e.g. a non-ASCII path the interpreter
+    # was started through); the memory lines are ASCII, so undecodable bytes are replaced, never raised.
+    with open("/proc/self/status", encoding="ascii", errors="replace") as handle:
         for line in handle:
             if line.startswith(field + ":"):
                 return round(int(line.split()[1]) / 1024, 1)  # the file reports kB

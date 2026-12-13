@@ -1,6 +1,7 @@
 import json
 import re
 from dataclasses import asdict, fields, replace
+from pathlib import Path
 
 import pytest
 
@@ -695,3 +696,53 @@ def test_to_json_sorts_keys_and_indents_two_spaces():
     fields_of_first = [m[1] for line in lines[first + 1 : first + 10] if (m := re.match(r'^      "(\w+)":', line))]
     assert fields_of_first == ["item_figure", "kind", "margin", "name", "other", "passed", "rule", "seed_figure", "translator"]
     assert all(len(line) - len(line.lstrip(" ")) in (0, 2, 4, 6) for line in lines)
+
+
+def test_the_headline_may_differ_from_a_comparisons_mean_by_a_rounding_error_near_zero():
+    # |0.0 - 5e-10| is inside the absolute tolerance 1e-9, though not inside 1e-9 of 0.0 relative to it
+    near_zero = [replace(c, translator=0.0, other=-0.5, margin=0.5, passed=True) for c in _passing()]
+    assert _record(near_zero, translator=5e-10).verdict is True
+    with pytest.raises(ValueError, match="comparison direct: its translator mean"):
+        _record(near_zero, translator=2e-9)  # beyond the absolute tolerance
+
+
+def test_a_margin_may_differ_from_the_difference_by_a_rounding_error_near_zero():
+    # translator - other is exactly 0.0; a margin of 5e-10 is a rounding error, one of 2e-9 is not
+    tiny = [replace(c, translator=0.8, other=0.8, margin=5e-10, passed=False) for c in _passing()]
+    assert _record(tiny).verdict is False
+    off = [replace(c, margin=2e-9) for c in tiny]
+    with pytest.raises(ValueError, match="comparison direct: margin 2e-09 is not translator - other"):
+        _record(off)
+
+
+def test_a_final_score_is_written_through_a_part_file_beside_it(tmp_path, monkeypatch):
+    rec = _record(_passing(), split="test")
+    directory = tmp_path / "scores"
+    sources = []
+    real_link = record_module.os.link
+
+    def spy(source, destination):
+        sources.append((Path(source), Path(destination)))
+        real_link(source, destination)
+
+    monkeypatch.setattr(record_module.os, "link", spy)
+    path = write_final(rec, directory)
+    ((source, destination),) = sources
+    assert destination == path
+    assert source.parent == directory  # the same folder, so the link cannot cross file systems
+    assert source.name.startswith(path.name + ".") and source.name.endswith(".part")
+    assert source != path and not source.exists()
+    assert [entry.name for entry in directory.iterdir()] == [path.name]
+
+
+def test_a_part_file_that_has_vanished_does_not_hide_the_real_failure(tmp_path, monkeypatch):
+    rec = _record(_passing(), split="test")
+
+    def refusing(source, destination):
+        Path(source).unlink()  # e.g. a temp-folder cleaner got there first
+        raise OSError("link refused")
+
+    monkeypatch.setattr(record_module.os, "link", refusing)
+    with pytest.raises(OSError, match="link refused"):
+        write_final(rec, tmp_path)
+    assert list(tmp_path.iterdir()) == []

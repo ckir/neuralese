@@ -1,4 +1,6 @@
+import ctypes
 import dataclasses
+import hashlib
 import json
 import os
 import types
@@ -75,6 +77,20 @@ def test_phase_log_records_the_memory_the_process_reports_in_each_phase(tmp_path
 def test_status_mb_reads_the_proc_status_fields():
     resident, high_water = stage0._status_mb("VmRSS"), stage0._status_mb("VmHWM")
     assert resident > 0 and high_water >= resident
+
+
+def test_status_mb_reads_the_fields_when_the_process_name_is_not_ascii():
+    # The kernel copies the process name into the `Name:` line as raw bytes, e.g. when the
+    # interpreter is started through a path like `.../pÿthon`. Rename this process to that
+    # (PR_SET_NAME = 15) and read the real file.
+    libc = ctypes.CDLL(None, use_errno=True)
+    old_name = Path("/proc/self/comm").read_bytes().rstrip(b"\n")
+    assert libc.prctl(15, ctypes.c_char_p("pÿthon".encode()), 0, 0, 0) == 0
+    try:
+        assert Path("/proc/self/status").read_bytes().startswith(b"Name:\tp\xc3\xbfthon\n")
+        assert stage0._status_mb("VmRSS") > 0
+    finally:
+        libc.prctl(15, ctypes.c_char_p(old_name), 0, 0, 0)
 
 
 def test_phase_log_end_is_written_when_the_work_fails(tmp_path):
@@ -1454,3 +1470,113 @@ def test_survivors_by_split_counts_each_split_in_sorted_order():
     result = stage0._survivors_by_split([train_pair, development_pair])  # the first pair is from train
     assert result == {"development": 2, "train": 2}
     assert list(result) == ["development", "train"]
+
+
+# --- debt: the stage0-named gaps (final-test race, different funnels, empty samples, timing figures) -----
+
+
+def test_final_test_refuses_to_overwrite_an_out_that_appears_while_it_runs(offline, sample_csv, monkeypatch, tmp_path, capsys):
+    out = tmp_path / "final.json"
+    real_count = stage0.count
+
+    def count_while_another_run_writes_out(*args, **kwargs):
+        result = real_count(*args, **kwargs)
+        out.write_text("written by someone else")  # out did not exist when the run started
+        return result
+
+    monkeypatch.setattr(stage0, "count", count_while_another_run_writes_out)
+    code, printed, err = run(capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out))
+    assert code == 1 and printed == ""
+    assert out.read_text() == "written by someone else"  # the final test did not replace it
+    (kept,) = tmp_path.glob("final.json.*.part")  # the only copy of the result stays beside out
+    assert err == f"stage0 count: {out} appeared while the final test ran; the result is in {kept}\n"
+    saved = json.loads(kept.read_text())
+    assert saved["sample_size"] == 2  # uids 4 and 7, the whole test split
+    assert "survivors_by_split" not in saved
+    assert saved["questions_sha256"] == hashlib.sha256(Path(sample_csv).read_bytes()).hexdigest()
+
+
+FIRST_STEPS = [["fact_in_prompt", 0, []], ["position", 0, []]]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (FIRST_STEPS, [["fact_in_prompt", 0, []], ["other_step", 0, []]]),  # a step has another name
+        (FIRST_STEPS, [["position", 0, []], ["fact_in_prompt", 0, []]]),  # the same steps in another order
+        (FIRST_STEPS, [["fact_in_prompt", 0, []]]),  # the second has a step fewer
+        ([["fact_in_prompt", 0, []]], FIRST_STEPS),  # the first has a step fewer
+    ],
+)
+def test_pair_refuses_inputs_that_ran_different_question_filter_steps(offline, tmp_path, capsys, first, second):
+    out = tmp_path / "p.json"
+    files = [
+        kept_file(tmp_path / "a.json", shard="0/2", question_funnel=first),
+        kept_file(tmp_path / "b.json", shard="1/2", question_funnel=second),
+    ]
+    code, printed, err = run(capsys, *pair_argv(out, *files))
+    assert code == 1 and printed == ""
+    assert err == "stage0 pair: the inputs ran different question filter steps\n"
+    assert not out.exists() and offline.fetch == [] and offline.load == []
+
+
+def test_pair_adds_the_removals_of_inputs_that_ran_the_same_steps(novel, tmp_path, capsys):
+    # the same two steps in both inputs: the step names agree, so the removal counts are added step by step
+    files = [
+        kept_file(tmp_path / "a.json", shard="0/2", kept_uids=[0], question_funnel=[["fact_in_prompt", 1, []], ["position", 2, []]]),
+        kept_file(tmp_path / "b.json", shard="1/2", kept_uids=[1], question_funnel=[["fact_in_prompt", 3, []], ["position", 4, []]]),
+    ]
+    assert run(capsys, *pair_argv(tmp_path / "p.json", *files))[0] == 0
+    assert read(tmp_path / "p.json")["question_funnel"] == [["fact_in_prompt", 4], ["position", 6]]
+
+
+def test_count_of_no_questions_has_survival_rate_zero(tiny_lm, monkeypatch, tmp_path):
+    install_known(monkeypatch, tiny_lm, novel_questions(), set())
+    result = count(tiny_lm, [], PhaseLog(tmp_path / "p.jsonl"))
+    assert result["sample_size"] == 0 and result["pairs"] == 0 and result["survivors"] == 0
+    assert result["survival_rate"] == 0.0
+    assert result["survivors_by_split"] == {} and result["pair_uids"] == []
+
+
+def test_pair_of_empty_samples_has_survival_rate_zero(novel, tmp_path, capsys):
+    only = kept_file(tmp_path / "a.json", shard=None, sample_size=0, kept_uids=[])
+    out = tmp_path / "p.json"
+    assert run(capsys, *pair_argv(out, only))[0] == 0
+    result = read(out)
+    assert result["sample_size"] == 0 and result["kept"] == 0 and result["survivors"] == 0
+    assert result["survival_rate"] == 0.0
+    assert result["survivors_by_split"] == {} and result["pair_uids"] == []
+
+
+def test_measure_refuses_no_prompts_before_loading_anything(monkeypatch, tmp_path):
+    loaded = []
+    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="auto": loaded.append(key))
+    with pytest.raises(ValueError, match="^measure needs at least one prompt$"):
+        measure("pythia", "float32", [], PhaseLog(tmp_path / "p.jsonl"))
+    assert loaded == [] and not (tmp_path / "p.jsonl").exists()  # nothing ran, nothing was logged
+
+
+@pytest.mark.parametrize(
+    ("n_prompts", "seconds_per_prompt", "capture_seconds_per_prompt", "replace_seconds_per_prompt"),
+    [
+        # run took 4.0 s over all the prompts, capture 2.0 s and replace 3.0 s over the first min(n, 8)
+        (20, 4.0 / 20, 2.0 / 8, 3.0 / 8),  # 0.2, 0.25, 0.375
+        (4, 4.0 / 4, 2.0 / 4, 3.0 / 4),  # fewer than 8 prompts: capture and replace divide by the 4 they used
+    ],
+)
+def test_measure_reports_each_timing_figure_as_phase_seconds_over_its_prompt_count(
+    tiny_lm, monkeypatch, tmp_path, n_prompts, seconds_per_prompt, capture_seconds_per_prompt, replace_seconds_per_prompt
+):
+    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="auto": tiny_lm)
+    monkeypatch.setattr(stage0, "top_next_tokens", lambda lm, ps, **kw: [0] * len(ps))
+    # PhaseLog reads the clock on entering and on leaving a phase: load 2.0 s, run 4.0 s, capture 2.0 s, replace 3.0 s
+    clock = iter([0.0, 2.0, 10.0, 14.0, 20.0, 22.0, 30.0, 33.0])
+    monkeypatch.setattr(stage0, "time", types.SimpleNamespace(perf_counter=lambda: next(clock)))
+    log = PhaseLog(tmp_path / "p.jsonl")
+    result = measure("pythia", "float32", [PROMPTS[i % 2] for i in range(n_prompts)], log)
+    assert result["ok"] is True
+    assert [rec["seconds"] for rec in lines_of(tmp_path / "p.jsonl") if rec["event"] == "end"] == [2.0, 4.0, 2.0, 3.0]
+    assert result["load_seconds"] == 2.0
+    assert result["seconds_per_prompt"] == seconds_per_prompt
+    assert result["capture_seconds_per_prompt"] == capture_seconds_per_prompt
+    assert result["replace_seconds_per_prompt"] == replace_seconds_per_prompt

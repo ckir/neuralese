@@ -372,3 +372,100 @@ def test_a_bfloat16_model_reads_out_a_float32_vector(tiny_lm):
 def test_self_check_passes_on_a_bfloat16_model(tiny_lm):
     lines = self_check(_bfloat16(tiny_lm))
     assert len(lines) == 4 and all(line.startswith("ok:") for line in lines)
+
+
+# --- stage 0/1 test debt: the surviving mutants of model.py ------------------------------------
+
+
+def _meta(lm):
+    """The same tiny model with every weight on the `meta` device: a device that is not the CPU, without a GPU."""
+    return dataclasses.replace(lm, model=copy.deepcopy(lm.model).to("meta"))
+
+
+def test_an_explicit_cpu_stays_on_the_cpu_even_when_a_gpu_is_present(monkeypatch, tmp_path, tiny_lm):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    model = RecordingModel()
+    install_fake_loaders(monkeypatch, tmp_path, tiny_lm, model)
+    lm = load_model("pythia", "float32", device="cpu")
+    assert model.moves == ["cpu"] and lm.device == "cpu"
+
+
+def test_gpu_report_rounds_the_peak_to_one_decimal_megabyte(monkeypatch, tiny_lm):
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda index: "Fake GPU")
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda: 3_276_800)  # 3.125 MB exactly (3.125 * 2**20)
+    peak = gpu_report(dataclasses.replace(tiny_lm, device="cuda"))["gpu_peak_mb"]
+    assert peak == 3.1 and isinstance(peak, float)
+
+
+def test_block_input_takes_the_first_positional_argument_or_the_hidden_states_keyword():
+    first, other = torch.zeros(1, 2, 3), torch.ones(1, 2, 3)
+    assert model_module._block_input((first,), {}) is first
+    assert model_module._block_input((first,), {"hidden_states": other}) is first
+    assert model_module._block_input((), {"hidden_states": other}) is other
+
+
+def test_encode_puts_the_token_ids_on_the_model_device(tiny_lm):
+    ids, offsets = model_module._encode(_meta(tiny_lm), P)
+    assert ids.device.type == "meta" and ids.shape == (1, len(P.split())) and len(offsets) == len(P.split())
+    assert model_module._encode(tiny_lm, P)[0].device.type == "cpu"
+
+
+def test_read_out_moves_the_vector_to_the_model_device(tiny_lm):
+    out = read_out(_meta(tiny_lm), torch.randn(32))
+    assert out.device.type == "meta" and out.shape == (tiny_lm.model.config.vocab_size,)
+
+
+def _past_key_values_seen(lm, run):
+    seen = []
+    handle = lm.model.register_forward_hook(lambda module, args, output: seen.append(output.past_key_values))
+    try:
+        run()
+    finally:
+        handle.remove()
+    return seen
+
+
+def test_capture_and_run_replaced_do_not_build_a_key_value_cache(tiny_lm):
+    # a cache is the model's default (use_cache None or omitted means True); both entry points must switch it off
+    assert _past_key_values_seen(tiny_lm, lambda: capture(tiny_lm, P)) == [None]
+    assert _past_key_values_seen(tiny_lm, lambda: run_replaced(tiny_lm, P, 1, 2, torch.zeros(32))) == [None]
+    assert _past_key_values_seen(tiny_lm, lambda: run_replaced(tiny_lm, P, 0, 2, torch.zeros(32))) == [None]
+    assert _past_key_values_seen(tiny_lm, lambda: tiny_lm.model(input_ids=capture(tiny_lm, P).input_ids[None]))[-1] is not None
+
+
+def test_top_next_tokens_default_batch_is_sixteen_prompts(tiny_lm, monkeypatch):
+    sizes = []
+    real = model_module._last_logits_batched
+    monkeypatch.setattr(model_module, "_last_logits_batched", lambda lm, prompts: sizes.append(len(prompts)) or real(lm, prompts))
+    tops = top_next_tokens(tiny_lm, [P_SHORT] * 17)
+    assert sizes == [16, 1] and len(tops) == 17
+
+
+def test_agree_float32_tolerance_is_rtol_1e_4_and_atol_1e_5(tiny_lm):
+    # allclose: |got - want| <= atol + rtol * |want|
+    def agree(got, want):
+        return model_module._agree(tiny_lm, torch.tensor([got]), torch.tensor([want]))
+
+    assert agree(5e-6, 0.0)  # 5e-6 <= 1e-5 + 0
+    assert not agree(5e-5, 0.0)  # 5e-5 > 1e-5
+    assert agree(1000.05, 1000.0)  # 0.05 <= 1e-5 + 1e-4 * 1000 = 0.10001
+    assert not agree(1000.2, 1000.0)  # 0.2 > 0.10001
+    assert not agree(1.001, 1.0)  # 1e-3 > 1e-5 + 1e-4 = 1.1e-4
+
+
+def test_agree_bfloat16_tolerance_is_rtol_5e_2_and_atol_0_25(tiny_lm):
+    lm = dataclasses.replace(tiny_lm, number_format="bfloat16")
+
+    def agree(got, want):
+        return model_module._agree(lm, torch.tensor([got]), torch.tensor([want]))
+
+    assert agree(1.1, 1.0)  # 0.1 <= 0.25 + 0.05
+    assert not agree(2.0, 1.0)  # 1.0 > 0.25 + 0.05 = 0.30
+    assert agree(10.5, 10.0)  # 0.5 <= 0.25 + 0.5
+    assert not agree(14.0, 10.0)  # 4.0 > 0.25 + 0.5 = 0.75
+
+
+def test_self_check_names_the_middle_layer(tiny_lm):
+    # four vector layers (three blocks plus the input), so the middle one is layer 2
+    assert n_layers(tiny_lm) == 4
+    assert self_check(tiny_lm)[0] == "ok: replacing the layer-2 vector at the last position with itself leaves the prediction unchanged"

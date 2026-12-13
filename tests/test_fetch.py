@@ -200,3 +200,27 @@ def test_cache_dir_defaults_to_the_home_cache(tmp_path, monkeypatch):
     assert not expected.exists()
     assert fetch.cache_dir() == expected
     assert expected.is_dir()
+
+
+def test_the_pinned_url_is_what_the_opener_is_given():
+    seen = []
+
+    def recording_opener(url):
+        seen.append(url)
+        return io.BytesIO(PAYLOAD)
+
+    fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=recording_opener)
+    assert seen == [URL]
+
+
+def test_the_response_is_read_in_bounded_chunks():
+    sizes = []
+
+    class Sizing(io.BytesIO):
+        def read(self, size=-1):
+            sizes.append(size)
+            return super().read(size)
+
+    fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=lambda url: Sizing(PAYLOAD))
+    assert len(sizes) >= 2  # at least the data and the empty read that ends the loop
+    assert all(isinstance(size, int) and 0 < size <= 1 << 20 for size in sizes), sizes
