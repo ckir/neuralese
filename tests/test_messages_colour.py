@@ -33,6 +33,24 @@ def test_ciede2000_matches_published_pairs():
     assert stacked.tolist() == pytest.approx([p[2] for p in SHARMA], abs=1e-4)
 
 
+def test_ciede2000_mean_hue_wraps_when_the_hue_sum_reaches_360():
+    # Sharma, Wu and Dalal (2005), Table 1, data pairs 11 and 12 (rows 11 and 12 of the published ciede2000testdata.txt).
+    # Lab1 = (50, 2.49, -0.001) has h1' = 360 - 0.0153 = 359.985 deg; Lab2 = (50, -2.49, 0.0011 / 0.0012) has
+    # h2' = 180 - 0.0169 = 179.983 / 180 - 0.0184 = 179.982 deg (a' = (1 + G) a with G ~ 0.4998 for both, so the
+    # hue sits just under 180). So |h1' - h2'| = 180.0015 / 180.0030 > 180 and h1' + h2' ~ 539.97 >= 360, the branch
+    # where the mean hue is (h1' + h2' - 360) / 2 ~ 89.98 deg, not (h1' + h2') / 2 ~ 269.98 deg.
+    pairs = [
+        ((50.0, 2.49, -0.001), (50.0, -2.49, 0.0011), 7.2195),
+        ((50.0, 2.49, -0.001), (50.0, -2.49, 0.0012), 7.2195),
+    ]
+    for first, second, expected in pairs:
+        h1 = math.degrees(math.atan2(first[2], 1.4998 * first[1])) % 360
+        h2 = math.degrees(math.atan2(second[2], 1.4998 * second[1])) % 360
+        assert abs(h1 - h2) > 180 and h1 + h2 >= 360
+        assert ciede2000(lab(first), lab(second)).item() == pytest.approx(expected, abs=1e-4)
+        assert ciede2000(lab(second), lab(first)).item() == pytest.approx(expected, abs=1e-4)
+
+
 def test_ciede2000_is_symmetric_and_zero_on_equal_colours():
     generator = torch.Generator().manual_seed(0)
     first = torch.rand(200, 3, generator=generator, dtype=torch.float64) * torch.tensor([100.0, 200.0, 200.0]) - torch.tensor([0.0, 100.0, 100.0])
