@@ -104,6 +104,36 @@ def test_status_mb_refuses_a_field_it_does_not_know():
         stage0._status_mb("VmNope")
 
 
+class _FakeCall:
+    """A foreign function stand-in: takes the argtypes and restype the reader sets, returns a fixed value."""
+
+    def __init__(self, result):
+        self.result = result
+        self.argtypes = self.restype = None
+
+    def __call__(self, *args):
+        return self.result
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Mach task_info reader is macOS's")
+def test_status_mb_raises_when_task_info_fails(monkeypatch):
+    real = ctypes.CDLL(None)
+    libc = types.SimpleNamespace(_handle=real._handle, task_info=_FakeCall(5))  # 5: KERN_FAILURE
+    monkeypatch.setattr(ctypes, "CDLL", lambda name: libc)
+    with pytest.raises(RuntimeError, match="kern_return_t 5"):
+        stage0._status_mb("VmRSS")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the GetProcessMemoryInfo reader is Windows'")
+def test_status_mb_raises_the_windows_error_when_get_process_memory_info_fails(monkeypatch):
+    kernel32 = types.SimpleNamespace(GetCurrentProcess=_FakeCall(-1), K32GetProcessMemoryInfo=_FakeCall(0))
+    monkeypatch.setattr(ctypes, "WinDLL", lambda name, use_last_error=False: kernel32)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5)  # 5: ERROR_ACCESS_DENIED
+    with pytest.raises(OSError) as raised:
+        stage0._status_mb("VmHWM")
+    assert getattr(raised.value, "winerror", None) == 5
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="renames the process through Linux prctl and reads /proc")
 def test_status_mb_reads_the_fields_when_the_process_name_is_not_ascii():
     # The kernel copies the process name into the `Name:` line as raw bytes, e.g. when the
