@@ -275,6 +275,38 @@ def test_diagnose_runs_at_the_pinned_thread_count(stored_root, monkeypatch):
     assert torch.get_num_threads() == before
 
 
+def test_diagnose_builds_contexts_single_threaded(world, monkeypatch):
+    """The development contexts are built on one thread inside a run pinned to three, and the pin is restored.
+
+    Oracle: `diagnose` pins `compute_threads` (3 here, so a run that forgot `single_thread()` would record 3, not 1)
+    and builds the translate and transfer contexts of every development round under `single_thread()`; the caller's
+    count is its own again afterwards. One call per round and kind: 2 * len(development rounds).
+    """
+    counts = []
+    real = diagnose_script.round_contexts
+
+    def spy(*args, **kwargs):
+        counts.append(torch.get_num_threads())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(diagnose_script, "round_contexts", spy)
+    rounds = split_rounds(world["corpus"], "development")
+    before = torch.get_num_threads()
+    diagnose_script.diagnose(
+        world["corpus"],
+        world["translator"],
+        world["translator_listener"],
+        world["translator_vocabulary"],
+        world["scoring_listener"],
+        world["scoring_vocabulary"],
+        world["agents"],
+        settings=dataclasses.replace(SETTINGS, compute_threads=3),
+    )
+    assert len(counts) == 2 * len(rounds)
+    assert set(counts) == {1}
+    assert torch.get_num_threads() == before
+
+
 def test_a_missing_out_folder_is_refused_before_any_work(stored_root, tmp_path, capsys, monkeypatch):
     def ran(*args, **kwargs):
         raise AssertionError("ran")
