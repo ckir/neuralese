@@ -387,6 +387,29 @@ def test_calibrate_runs_at_the_pinned_thread_count(monkeypatch):
     assert torch.get_num_threads() == before
 
 
+def test_calibrate_builds_contexts_single_threaded(monkeypatch):
+    # compute_threads=3 pins the whole run at 3 threads, but the contexts are built by tiny draws that must run at
+    # exactly 1 (`single_thread`); the caller's count is back afterwards.
+    settings = replace(SETTINGS, inventory_grid=(1, 2), compute_threads=3)
+    development = hand_rounds(30)
+    half_a = hand_rounds(30, game="ga")
+    counts = []
+
+    def fake(round_, kind, *, settings):
+        counts.append(torch.get_num_threads())
+        return CONTEXTS * 3
+
+    monkeypatch.setattr(translate, "round_contexts", fake)
+    torch.manual_seed(4)
+    vocabulary = Vocabulary.build([r.description for r in half_a], 1)
+    agents = {seed: (Speaker(settings), AgentListener(settings)) for seed in (0, 1, 2)}
+    before = torch.get_num_threads()
+    calibrate(development, agents, HumanListener(vocabulary, settings), vocabulary, half_a, half_a, settings=settings)
+    assert len(counts) == 2 * len(development)  # one translate and one transfer call per development round
+    assert set(counts) == {1}
+    assert torch.get_num_threads() == before
+
+
 def test_every_round_has_its_contexts_generated_once(monkeypatch):
     settings = replace(SETTINGS, inventory_grid=(1, 2))
     development = hand_rounds(30)
