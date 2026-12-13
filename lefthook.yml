@@ -3,24 +3,26 @@
 # A commit is what is staged and a push is what is committed, not what is on disk. So the checks that read
 # files run inside a temporary copy of the staged index (pre-commit) or of each pushed commit (pre-push),
 # made by scripts/in-snapshot.sh: unstaged edits, a partial `git add -p` and untracked files cannot change
-# their result. CI (ci.yml) checks the pushed commit itself and is the authority; these hooks are the fast
-# early warning. pre-commit stays around a second; pre-push adds the type check (a few seconds); the full
-# test suite runs in `just check` and CI. `uv run --frozen` never rewrites uv.lock from a hook.
+# their result. ruff checks the whole copy, not lefthook's {staged_files}, which drops a staged file that is
+# no longer on disk (lefthook v2.1.17 internal/git/wrapper/utils.go:68,84). CI (ci.yml) checks the pushed
+# commit itself and is the authority; these hooks are the fast early warning. pre-commit stays around a
+# second; pre-push adds the type check (a few seconds); the full test suite runs in `just check` and CI.
+# The hooks call the tools in .venv (`just setup`) and never run uv sync or rewrite uv.lock.
 
 pre-commit:
   parallel: true
   commands:
     ruff-check:
       glob: "{*.py,pyproject.toml}"
-      run: bash scripts/in-snapshot.sh index uv run --frozen --project "$PWD" ruff check --force-exclude {staged_files}
+      run: bash scripts/in-snapshot.sh index ruff check
     ruff-format:
       glob: "*.py"
-      run: bash scripts/in-snapshot.sh index uv run --frozen --project "$PWD" ruff format --check --force-exclude {staged_files}
+      run: bash scripts/in-snapshot.sh index ruff format --check
     secrets:
       run: gitleaks git --staged --no-banner --redact --verbose .
     lock:
       glob: "{pyproject.toml,uv.lock}"
-      run: bash scripts/in-snapshot.sh index uv lock --check --project .
+      run: bash scripts/in-snapshot.sh index uv lock --check
 
 # A script, not a command: lefthook skips a pre-push COMMAND when it finds no "push files", which it works
 # out from HEAD, so pushing a branch that is not checked out would skip it (lefthook v2.1.17,

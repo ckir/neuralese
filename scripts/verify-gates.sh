@@ -21,6 +21,7 @@ git config user.name verify-gates
 git config user.email verify-gates@example.invalid
 export UV_PROJECT_ENVIRONMENT="$work/venv"
 uv sync --locked --quiet || { echo "verify-gates: uv sync failed"; exit 2; }
+editable_before=$(cat "$UV_PROJECT_ENVIRONMENT"/lib/python*/site-packages/neuralese.pth)
 
 failures=0
 pass() { printf '  ok    %s\n' "$1"; }
@@ -111,6 +112,11 @@ git add "$planted"
 printf 'X = 1\n' > "$planted"
 expect_block "pre-commit: a staged error with an unstaged fix on disk" "F401" lefthook run pre-commit
 
+printf 'import os\n' > "$planted"
+git add "$planted"
+rm "$planted"
+expect_block "pre-commit: a staged error in a file deleted on disk" "F401" lefthook run pre-commit
+
 printf 'X = 1\n' > "$planted"
 git add "$planted"
 printf 'import os\n' > "$planted"
@@ -152,6 +158,19 @@ git reset --quiet --hard "$head"
 expect_block "pre-push: a type error on a branch that is not checked out" "invalid-assignment" push_hook planted-branch
 git branch --quiet --delete --force planted-branch
 
+printf 'import neuralese_planted_package\n' > "$planted"
+git add "$planted"
+git commit --quiet --no-verify -m planted
+mkdir -p src/neuralese_planted_package
+printf 'X = 1\n' > src/neuralese_planted_package/__init__.py
+expect_block "pre-push: an import of a package that exists only on disk" "Cannot resolve imported module" push_hook HEAD
+
+printf 'X: int = "a"\n' > "$planted"
+printf 'src/neuralese/_planted_violation.py export-ignore\n' > .gitattributes
+git add "$planted" .gitattributes
+git commit --quiet --no-verify -m planted
+expect_block "pre-push: a type error in a file marked export-ignore" "invalid-assignment" push_hook HEAD
+
 printf 'X: int = "a"\n' > "$planted"
 expect_pass "pre-push hook (an uncommitted type error on disk is not pushed)" push_hook HEAD
 reset_tree
@@ -162,6 +181,13 @@ printf 'TOKEN = "%s"\n' "$token" > "$planted"
 git add "$planted"
 git commit --quiet --no-verify -m planted
 expect_block "secrets: a committed secret in the history" "github-pat" just secrets
+
+echo "Side effects:"
+if [ "$(cat "$UV_PROJECT_ENVIRONMENT"/lib/python*/site-packages/neuralese.pth)" = "$editable_before" ]; then
+    pass "the hooks left the environment's editable install alone"
+else
+    fail "the hooks changed the environment's editable install (neuralese.pth)"
+fi
 
 if [ "$failures" -gt 0 ]; then
     echo "verify-gates: $failures check(s) failed"

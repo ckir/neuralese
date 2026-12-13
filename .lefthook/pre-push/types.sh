@@ -12,6 +12,8 @@ while read -r local_ref local_sha _remote_ref _remote_sha; do
     case "$seen" in *" $local_sha "*) continue ;; esac
     seen="$seen$local_sha "
     echo "ty check of $local_ref ($local_sha):"
-    bash "$repo/scripts/in-snapshot.sh" "$local_sha" uv run --frozen --project "$repo" ty check || status=1
+    # shellcheck disable=SC2016 # expanded by the inner bash, inside the copy
+    bash "$repo/scripts/in-snapshot.sh" "$local_sha" \
+        bash -c 'ty check --python "$ENV_STUB" --extra-search-path "$SITE_PACKAGES"' || status=1
 done
 exit "$status"
