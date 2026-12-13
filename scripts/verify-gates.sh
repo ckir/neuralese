@@ -150,7 +150,7 @@ expect_block "pre-commit: a staged dependency whose new lock is not staged" "$dr
 
 printf '\n[tool.ruff.format]\nquote-style = "single"\n' >> pyproject.toml
 git add pyproject.toml
-expect_block "pre-commit: a staged format setting that would reformat the code" "Would reformat" lefthook run pre-commit
+expect_block "pre-commit: a staged format setting that would reformat the code" "files would be reformatted" lefthook run pre-commit
 
 echo "Planted violations, real commits through the installed hook:"
 lefthook install >/dev/null
