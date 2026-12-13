@@ -2,6 +2,7 @@ import errno
 import functools
 import json
 import os
+import sys
 from dataclasses import asdict, replace
 
 import pytest
@@ -838,8 +839,10 @@ def test_the_final_set_is_flushed_before_the_rename(tmp_path, monkeypatch):
     monkeypatch.setattr(score.os, "rename", rename)
     write_final_set(scores, records, verdict_of(records))
     rename_at = events.index("rename")
-    assert events[:rename_at].count("fsync") >= len(records) + 2  # every record, the verdict and the part directory
-    assert events[rename_at + 1 :] == ["fsync"]  # the scores directory
+    directories = 0 if sys.platform == "win32" else 1  # Windows has no directory flush
+    # every record, the verdict and the part directory
+    assert events[:rename_at].count("fsync") >= len(records) + 1 + directories
+    assert events[rename_at + 1 :] == ["fsync"] * directories  # the scores directory
 
 
 def test_other_rename_errors_are_not_final_exists(tmp_path, monkeypatch):

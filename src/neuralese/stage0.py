@@ -47,8 +47,87 @@ CHECK_LOG = Path("artifacts") / "stage0-check.phases.jsonl"
 _UNUSED_WEIGHTS = ["*.bin", "*.h5", "*.msgpack", "*.onnx", "*.ot", "*.tflite"]
 
 
+if sys.platform == "darwin":
+    import ctypes
+    import resource
+
+    class _MachTaskBasicInfo(ctypes.Structure):
+        """`mach_task_basic_info` from <mach/task_info.h>, which is declared under `#pragma pack(4)`."""
+
+        _pack_ = 4
+        _layout_ = "ms"  # what Python 3.14 asks _pack_ to name; with no bit fields it is the same layout
+        _fields_ = (
+            ("virtual_size", ctypes.c_uint64),
+            ("resident_size", ctypes.c_uint64),
+            ("resident_size_max", ctypes.c_uint64),
+            ("user_time", ctypes.c_int32 * 2),
+            ("system_time", ctypes.c_int32 * 2),
+            ("policy", ctypes.c_int32),
+            ("suspend_count", ctypes.c_int32),
+        )
+
+    def _os_memory_bytes(field: str) -> int:
+        """`VmRSS` (resident now) from Mach `task_info`, `VmHWM` (its high-water mark) from `getrusage`."""
+        if field == "VmHWM":
+            return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # bytes on macOS (kB on Linux)
+        if field != "VmRSS":
+            raise RuntimeError(f"no {field} memory figure on macOS")
+        libc = ctypes.CDLL(None)
+        info = _MachTaskBasicInfo()
+        count = ctypes.c_uint32(ctypes.sizeof(info) // 4)  # MACH_TASK_BASIC_INFO_COUNT, in natural_t
+        task = ctypes.c_uint32.in_dll(libc, "mach_task_self_")
+        result = libc.task_info(task, 20, ctypes.byref(info), ctypes.byref(count))  # 20: MACH_TASK_BASIC_INFO
+        if result != 0:
+            raise RuntimeError(f"task_info failed with kern_return_t {result}")
+        return info.resident_size
+
+elif sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    class _ProcessMemoryCounters(ctypes.Structure):
+        """`PROCESS_MEMORY_COUNTERS` from <psapi.h>."""
+
+        _fields_ = (
+            ("cb", wintypes.DWORD),
+            ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        )
+
+    def _os_memory_bytes(field: str) -> int:
+        """`VmRSS` as the working set now, `VmHWM` as its peak, from `GetProcessMemoryInfo`."""
+        if field not in ("VmRSS", "VmHWM"):
+            raise RuntimeError(f"no {field} memory figure on Windows")
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.K32GetProcessMemoryInfo.argtypes = (
+            wintypes.HANDLE,
+            ctypes.POINTER(_ProcessMemoryCounters),
+            wintypes.DWORD,
+        )
+        kernel32.K32GetProcessMemoryInfo.restype = wintypes.BOOL
+        counters = _ProcessMemoryCounters()
+        counters.cb = ctypes.sizeof(counters)
+        if not kernel32.K32GetProcessMemoryInfo(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return counters.WorkingSetSize if field == "VmRSS" else counters.PeakWorkingSetSize
+
+
 def _status_mb(field: str) -> float:
-    """A memory field of /proc/self/status (`VmRSS`: resident now, `VmHWM`: its high-water mark), in MB."""
+    """A memory field of /proc/self/status (`VmRSS`: resident now, `VmHWM`: its high-water mark), in MB.
+
+    macOS and Windows have no /proc; there the operating system is asked for the nearest figures (see
+    `_os_memory_bytes`). They are not measured the same way as Linux's, so only Linux figures are compared.
+    """
+    if sys.platform == "darwin" or sys.platform == "win32":
+        return round(_os_memory_bytes(field) / 1024 / 1024, 1)
     # The `Name:` line is the process name as raw bytes (any bytes, e.g. a non-ASCII path the interpreter
     # was started through); the memory lines are ASCII, so undecodable bytes are replaced, never raised.
     with open("/proc/self/status", encoding="ascii", errors="replace") as handle:

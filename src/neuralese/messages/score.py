@@ -11,6 +11,7 @@ import errno
 import json
 import os
 import shutil
+import sys
 import uuid
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -384,7 +385,9 @@ def write_development(scores: Path, records: list[ScoreRecord], verdict: Message
 
 
 def _fsync(path: Path) -> None:
-    """Flush a file or a directory to disk."""
+    """Flush a file or a directory to disk (a directory only where it can be: Windows has no directory flush)."""
+    if sys.platform == "win32" and path.is_dir():
+        return
     descriptor = os.open(path, os.O_RDONLY)
     try:
         os.fsync(descriptor)
