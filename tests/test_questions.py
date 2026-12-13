@@ -1,5 +1,9 @@
 import csv
+import os
 import random
+import re
+import subprocess
+import sys
 from collections import Counter
 from dataclasses import replace
 
@@ -291,3 +295,74 @@ def test_make_pairs_pairs_each_question_with_the_earliest_later_partner():
     questions = [make_question(uid, fact_id=f"Q{uid}", answer=answers[uid]) for uid in uids]
     pairs = [[a.uid, b.uid] for a, b in make_pairs(questions, seed=0)]
     assert pairs == [[order[0], order[2]], [order[1], order[3]], [order[4], order[5]]]  # the last one is left over
+
+
+REQUIRED_COLUMNS = [
+    "e2.wikidata_qid",
+    "r1.category",
+    "category",
+    "r2(r1(e1)).prompt",
+    "r1(e1).prompt",
+    "r2(e2).prompt",
+    "r2(r1(e1)).subject",
+    "e2.value",
+    "e3.value",
+]
+
+
+@pytest.mark.parametrize("column", REQUIRED_COLUMNS)
+def test_every_required_column_names_the_uid_when_empty(sample_csv, tmp_path, column):
+    def edit(row):
+        if row["uid"] == "2":
+            row[column] = " "
+        return row
+
+    path = rewrite(sample_csv, tmp_path / "empty.csv", edit)
+    with pytest.raises(ValueError, match=re.escape(f"uid 2: the column {column!r} is empty or missing")):
+        load_questions(path)
+
+
+def test_a_line_break_inside_a_quoted_field_is_kept_as_written(sample_csv, tmp_path):
+    # the csv module's rule: a file opened with newline='' hands an embedded \r\n back as it was written
+    def edit(row):
+        if row["uid"] == "2":
+            row["r2(r1(e1)).prompt"] = "first line\r\nsecond line"
+        return row
+
+    path = rewrite(sample_csv, tmp_path / "break.csv", edit)
+    assert by_uid(load_questions(path))[2].prompt == "first line\r\nsecond line"
+
+
+def test_the_file_is_read_as_utf_8_whatever_the_locale(sample_csv, tmp_path):
+    def edit(row):
+        if row["uid"] == "2":
+            row["e3.value"] = "S\u00e3o Paulo"
+            row["e3.aliases"] = "(('S\u00e3o Paulo',),)"
+        return row
+
+    path = rewrite(sample_csv, tmp_path / "accents.csv", edit)
+    # a fresh interpreter whose locale encoding is ASCII and whose UTF-8 mode is off (this one may have it on)
+    script = (
+        "import sys\n"
+        "from neuralese.thoughts.questions import load_questions\n"
+        "q = {q.uid: q for q in load_questions(sys.argv[1])}[2]\n"
+        "print(ascii(q.answer), ascii(q.answer_aliases))\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+    env.update(LC_ALL="C", LANG="C", PYTHONCOERCECLOCALE="0")
+    done = subprocess.run(
+        [sys.executable, "-X", "utf8=0", "-c", script, str(path)], env=env, capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == ascii("S\u00e3o Paulo") + " " + ascii(("S\u00e3o Paulo",))
+
+
+def test_sample_default_seed_is_zero_and_zero_questions_is_allowed():
+    questions = _spread(20)
+    order = sorted(questions, key=lambda q: q.uid)  # the docstring: sorted by uid, shuffled with Random(seed)
+    random.Random(0).shuffle(order)
+    assert sample(questions, 5) == order[:5]
+    assert sample(questions, 5) != sample(questions, 5, seed=1)
+    assert sample(questions, 0) == []
+    with pytest.raises(ValueError, match="must not be negative"):
+        sample(questions, -1)

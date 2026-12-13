@@ -165,3 +165,30 @@ def test_infinite_scores_are_refused(bad, where):
         item_figure(a, b)
     with pytest.raises(ValueError, match="finite"):
         compare("direct", "baseline", a, b, per_seed_scores=[0.1, 0.1, 0.1])
+
+
+def test_identical_float_scores_have_exactly_zero_item_figure():
+    # 0.1, 0.2, 0.3 are not exact in float32: only a float64 comparison sees identical scores as identical
+    a = [0.1, 0.2, 0.3, 0.7, 0.9, 0.1, 0.3]
+    assert item_figure(a, list(a)) == 0.0
+    assert compare("x", "baseline", a, list(a), deterministic=True).item_figure == 0.0
+
+
+def test_the_defaults_are_two_thousand_resamples_and_seed_zero():
+    a = [(i * 0.37) % 1.0 for i in range(50)]  # graded scores, so every resample gives its own mean
+    b = [(i * 0.61 + 0.2) % 1.0 for i in range(50)]
+    expected = item_figure(a, b, resamples=2000, seed=0)
+    assert expected != item_figure(a, b, resamples=2001, seed=0)  # the figure does move with the count
+    assert expected != item_figure(a, b, resamples=2000, seed=1)  # and with the seed
+    assert item_figure(a, b) == expected
+    assert compare("x", "baseline", a, b, deterministic=True).item_figure == expected
+
+
+def test_invalid_pairs_are_refused_before_the_seed_figure_is_looked_at():
+    # both the pairing and the seeds are wrong: the pairing is reported
+    with pytest.raises(ValueError, match="same length"):
+        compare("x", "baseline", [1, 0], [1], per_seed_scores=[0.1])
+    with pytest.raises(ValueError, match="must not be empty"):
+        compare("x", "baseline", [], [], per_seed_scores=[0.1])
+    with pytest.raises(ValueError, match="a and b must be finite"):
+        compare("x", "baseline", [float("nan"), 1.0], [0.0, 1.0], per_seed_scores=[0.1])
