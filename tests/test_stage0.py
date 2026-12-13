@@ -1,3 +1,4 @@
+import ctypes
 import dataclasses
 import hashlib
 import json
@@ -76,6 +77,20 @@ def test_phase_log_records_the_memory_the_process_reports_in_each_phase(tmp_path
 def test_status_mb_reads_the_proc_status_fields():
     resident, high_water = stage0._status_mb("VmRSS"), stage0._status_mb("VmHWM")
     assert resident > 0 and high_water >= resident
+
+
+def test_status_mb_reads_the_fields_when_the_process_name_is_not_ascii():
+    # The kernel copies the process name into the `Name:` line as raw bytes, e.g. when the
+    # interpreter is started through a path like `.../pÿthon`. Rename this process to that
+    # (PR_SET_NAME = 15) and read the real file.
+    libc = ctypes.CDLL(None, use_errno=True)
+    old_name = Path("/proc/self/comm").read_bytes().rstrip(b"\n")
+    assert libc.prctl(15, ctypes.c_char_p("pÿthon".encode()), 0, 0, 0) == 0
+    try:
+        assert Path("/proc/self/status").read_bytes().startswith(b"Name:\tp\xc3\xbfthon\n")
+        assert stage0._status_mb("VmRSS") > 0
+    finally:
+        libc.prctl(15, ctypes.c_char_p(old_name), 0, 0, 0)
 
 
 def test_phase_log_end_is_written_when_the_work_fails(tmp_path):
