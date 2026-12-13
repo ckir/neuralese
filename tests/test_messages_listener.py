@@ -96,6 +96,23 @@ def test_listener_is_permutation_equivariant():
     assert torch.allclose(original[:, permutation], permuted, atol=1e-6)
 
 
+def test_text_encoding_ignores_padding():
+    # A description is encoded at its own length: the zero padding batched in behind a shorter description must not
+    # reach the GRU, so a description encodes the same alone as beside a much longer one. (The assertions below pin
+    # the definition, "same input -> same vector"; no figure here is read off the code.)
+    listener = untrained()
+    listener.eval()
+    short, long = "red", "red blue green red blue green"
+    with torch.inference_mode():
+        short_alone = listener.encode_text([short])[0]
+        long_alone = listener.encode_text([long])[0]
+        batched = listener.encode_text([short, long])
+    assert torch.allclose(batched[0], short_alone, atol=1e-6)
+    assert torch.allclose(batched[1], long_alone, atol=1e-6)
+    # The two descriptions really do encode differently, so the equalities above are not trivially met.
+    assert not torch.allclose(short_alone, long_alone, atol=1e-3)
+
+
 def test_listener_ignores_corpus_slot_order(trained, synthetic):
     listener, _ = trained
     rounds = synthetic["development"]
