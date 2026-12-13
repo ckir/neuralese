@@ -1,4 +1,5 @@
 import dataclasses
+import pathlib
 
 import pytest
 import torch
@@ -14,6 +15,7 @@ from neuralese.messages.agents import (
     save_agents,
     train_agents,
 )
+from neuralese.messages.contexts import Context, shuffled
 from neuralese.messages.corpus import load_corpus, split_rounds
 from tests.messages_corpus import tiny_settings, write_corpus
 
@@ -264,3 +266,46 @@ def test_agent_training_restores_the_thread_count_on_an_error(synthetic, monkeyp
     with pytest.raises(RuntimeError, match="boom"):
         train_agents(synthetic["train"], seed=0, settings=dataclasses.replace(SETTINGS, compute_threads=3))
     assert torch.get_num_threads() == before
+
+
+def test_agent_success_is_the_same_when_rounds_span_several_batches(synthetic, monkeypatch):
+    rounds = synthetic["development"]
+    speaker, listener = untrained()  # untrained: the picks are a mix of right and wrong, so order matters
+
+    def by_definition(round_):
+        """The round's own success from the definition: each agent sees its own keyed order, no noise."""
+        heard = shuffled(Context(round_.colours, round_.target), f"speaker:{round_.game}:{round_.number}")
+        read = shuffled(Context(round_.colours, round_.target), f"listener:{round_.game}:{round_.number}")
+        with torch.inference_mode():
+            message = speaker(torch.tensor([heard.colours]), torch.tensor([heard.target]))
+            pick = listener(message, torch.tensor([read.colours])).argmax(dim=-1).item()
+        return float(pick == read.target)
+
+    expected = [by_definition(round_) for round_ in rounds]
+    assert set(expected) == {0.0, 1.0}  # a mix, so a dropped or reordered chunk shows
+    default_batch = agent_success(speaker, listener, rounds)
+    assert len(rounds) > 7 and default_batch == expected
+    monkeypatch.setattr(agents, "_BATCH", 7)  # 81 rounds in 12 chunks, the last one of 4
+    several = agent_success(speaker, listener, rounds)
+    assert len(several) == len(rounds)
+    assert several == expected
+
+
+def test_failed_agent_save_leaves_no_partial_file_and_keeps_the_old_one(tmp_path, monkeypatch):
+    speaker, listener = untrained()
+    path = tmp_path / "agents-seed0.pt"
+    save_agents(path, speaker, listener, make_record())
+    before = path.read_bytes()
+    folder_before = sorted(entry.name for entry in tmp_path.iterdir())
+    assert folder_before == ["agents-seed0.pt", "agents-seed0.pt.record.json"]
+
+    def writes_a_partial_file_then_dies(payload, target):
+        pathlib.Path(target).write_bytes(b"half a checkpoint")
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(agents.torch, "save", writes_a_partial_file_then_dies)
+    other_speaker, other_listener = untrained(seed=9)
+    with pytest.raises(RuntimeError, match="disk full"):
+        save_agents(path, other_speaker, other_listener, make_record(seed=1))
+    assert path.read_bytes() == before
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == folder_before  # no partial/temporary file left
