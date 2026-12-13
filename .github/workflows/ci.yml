@@ -1,12 +1,9 @@
 # Every gate on every push and pull request: lock, lint, format, types, secrets, tests.
-# The stage 0 measurement workflow (measure.yml) is separate and is triggered by its request file.
 name: ci
 
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - .github/measure/**
   pull_request:
 
 permissions:
