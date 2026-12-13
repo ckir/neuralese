@@ -4,7 +4,7 @@
 # Works in a throwaway CLONE of HEAD (its own .git: planted objects and installed hooks never reach this
 # repository) with its own virtual environment. For each gate it first checks the gate PASSES on the clean
 # tree (a gate that already fails proves nothing when it fails again), then plants one violation, runs the
-# gate the way `just` and the git hooks run it, and requires that it FAILS and names the planted violation.
+# gate the way `just` and the git pre-commit hook run it, and requires that it FAILS and names the planted violation.
 # A planted secret is generated at run time, so no secret-shaped text is ever committed here.
 # Needs network (uv sync, and uv lock of a planted dependency) and takes a few minutes. GNU/Linux tools
 # (sed -i, find -mmin).
@@ -23,7 +23,7 @@ git config user.name verify-gates
 git config user.email verify-gates@example.invalid
 export UV_PROJECT_ENVIRONMENT="$work/venv"
 uv sync --locked --quiet || { echo "verify-gates: uv sync failed"; exit 2; }
-# A fingerprint of every file in the environment, to prove the hooks never change it.
+# A fingerprint of every file in the environment, to prove the hook never changes it.
 environment() { find "$UV_PROJECT_ENVIRONMENT" -path '*/__pycache__' -prune -o -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum; }
 
 failures=0
@@ -93,9 +93,9 @@ expect_block "tests: run with an unlocked dependency" "$drift" just test tests/t
 printf 'def test_planted_failure():\n    assert 1 == 2\n' > tests/test_zz_planted.py
 expect_block "tests: a failing test" "test_planted_failure" just test tests/test_zz_planted.py
 
-echo "Planted violations, git hooks:"
+echo "Planted violations, pre-commit hook:"
 reset_tree
-uv sync --locked --quiet # the just recipes above may have re-recorded the editable install; start the hooks from a synced state
+uv sync --locked --quiet # the just recipes above may have re-recorded the editable install; start the hook from a synced state
 environment_before=$(environment)
 token="ghp_$(head -c 4096 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 36)"
 printf 'TOKEN = "%s"\n' "$token" > "$planted"
@@ -148,6 +148,33 @@ uv lock --quiet || { echo "verify-gates: uv lock failed (network?), cannot plant
 git add pyproject.toml
 expect_block "pre-commit: a staged dependency whose new lock is not staged" "$drift" lefthook run pre-commit
 
+printf '\n[tool.ruff.format]\nquote-style = "single"\n' >> pyproject.toml
+git add pyproject.toml
+expect_block "pre-commit: a staged format setting that would reformat the code" "Would reformat" lefthook run pre-commit
+
+echo "Planted violations, real commits through the installed hook:"
+lefthook install >/dev/null
+printf 'import os\n' > "$planted"
+git add "$planted"
+expect_block "git commit: a staged lint error" "F401" git commit --quiet -m planted
+
+printf 'X = 1\n' > "$planted"
+git add "$planted"
+git commit --quiet --no-verify -m planted
+printf 'import os\n' > "$planted" # only the index git builds for -a holds the error
+expect_block "git commit -a: a lint error only in the unstaged edit -a commits" "F401" git commit --quiet -a -m planted
+
+ln -s "$UV_PROJECT_ENVIRONMENT" .venv # the main checkout's environment, as `just setup` makes it
+git worktree add --quiet --detach "$work/linked" "$head"
+printf 'import os\n' > "$work/linked/$planted"
+git -C "$work/linked" add "$planted"
+expect_block "git commit in a linked worktree without its own .venv" "F401" env -u UV_PROJECT_ENVIRONMENT git -C "$work/linked" commit --quiet -m planted
+printf 'X = 1\n' > "$work/linked/$planted"
+git -C "$work/linked" add "$planted"
+expect_pass "git commit in a linked worktree (clean file)" env -u UV_PROJECT_ENVIRONMENT git -C "$work/linked" commit --quiet -m planted
+git worktree remove --force "$work/linked"
+rm .venv
+rm -f .git/hooks/pre-commit
 environment_after_hooks=$(environment)
 
 echo "Planted violations, history:"
@@ -158,9 +185,9 @@ expect_block "secrets: a committed secret in the history" "github-pat" just secr
 
 echo "Side effects:"
 if [ "$environment_after_hooks" = "$environment_before" ]; then
-    pass "the git hooks left the virtual environment unchanged (every file, hashed)"
+    pass "the pre-commit hook left the virtual environment unchanged (every file, hashed)"
 else
-    fail "the virtual environment changed while the git hooks ran"
+    fail "the virtual environment changed while the pre-commit hook ran"
 fi
 
 if [ "$failures" -gt 0 ]; then

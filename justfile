@@ -6,7 +6,8 @@
 default:
     @just --list
 
-# Install the dev tools into .venv and the git hooks (lefthook.yml); git blame skips the formatting commits.
+# Install the dev tools into .venv and the git pre-commit hook (lefthook.yml); git blame skips the formatting
+# commits.
 setup:
     uv sync --locked
     lefthook install
