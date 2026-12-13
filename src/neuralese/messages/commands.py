@@ -209,10 +209,11 @@ def _train_listeners(root: Path) -> int:
     )
 
     inventories = {t: set(build_inventory(half_a, t)) for t in settings.inventory_grid}
-    report = {
-        "scoring": gates.yardstick_report(scoring, scoring_vocabulary, development, inventories=inventories, settings=settings),
-        "translator": gates.yardstick_report(translators, translator_vocabulary, development, inventories=inventories, settings=settings),
-    }
+    with torch_threads(settings.compute_threads):
+        report = {
+            "scoring": gates.yardstick_report(scoring, scoring_vocabulary, development, inventories=inventories, settings=settings),
+            "translator": gates.yardstick_report(translators, translator_vocabulary, development, inventories=inventories, settings=settings),
+        }
     _write_gates(root, {**_gates(root), "yardstick": report})
     accuracy = report["scoring"]["accuracy"]
     if not report["scoring"]["passed"]:
@@ -238,7 +239,8 @@ def _train_agents(root: Path) -> int:
     for seed in settings.agent_seeds:
         speaker, listener = train_agents(training, seed=seed, settings=settings)
         save_agents(root / f"agents-seed{seed}.pt", speaker, listener, agent_record(seed))
-        per_seed.append(agent_success(speaker, listener, development))
+        with torch_threads(settings.compute_threads):
+            per_seed.append(agent_success(speaker, listener, development))
 
     success = {
         condition: [[hit for hit, round_ in zip(hits, development) if round_.condition == condition] for hits in per_seed]

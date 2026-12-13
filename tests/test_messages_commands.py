@@ -77,6 +77,35 @@ def test_train_listeners_writes_both_with_records(setup, capsys):
     assert "yardstick passed" in capsys.readouterr().out
 
 
+def test_the_yardstick_gate_runs_at_the_pinned_thread_count(setup, monkeypatch):
+    monkeypatch.setattr(commands, "current_settings", lambda: dataclasses.replace(TINY, compute_threads=3))
+    counts = []
+    real = commands.gates.yardstick_report
+
+    def spy(*args, **kwargs):
+        counts.append(torch.get_num_threads())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(commands.gates, "yardstick_report", spy)
+    assert train(setup, "listeners") == 0
+    assert counts and set(counts) == {3}
+
+
+def test_the_agent_gate_runs_at_the_pinned_thread_count(setup, monkeypatch):
+    monkeypatch.setattr(commands, "current_settings", lambda: dataclasses.replace(TINY, compute_threads=3))
+    counts = []
+    real = commands.agent_success
+
+    def spy(*args, **kwargs):
+        counts.append(torch.get_num_threads())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(commands, "agent_success", spy)
+    assert train(setup, "listeners") == 0
+    assert train(setup, "agents") == 0
+    assert counts and set(counts) == {3}
+
+
 def test_train_listeners_trains_on_disjoint_halves(setup, monkeypatch):
     corpus = load_corpus(commands.corpus_path())
     seen = []

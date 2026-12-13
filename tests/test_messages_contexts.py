@@ -156,6 +156,7 @@ def test_draw_uses_to_lab_for_other_batch_sizes(monkeypatch):
         seen.append(tuple(colours.shape))
         return real(colours)
 
+    contexts._candidate_lab()  # warm the table first, so that only candidate conversions reach the spy
     monkeypatch.setattr(contexts, "to_lab", spy)
     settings = replace(SETTINGS, candidate_batch=100)
     first = contexts._draw(
