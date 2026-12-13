@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Proves on THIS platform that `just setup` and `just check` work and that the installed pre-commit hook passes a
-# clean commit, blocks a staged lint error and stops on an environment whose ruff is not the one uv.lock pins.
+# clean commit, blocks a lint error (staged, through `git commit -a`, and in a linked worktree) and stops on an
+# environment whose ruff is not the one uv.lock pins.
 # CI runs it on Windows (Git Bash, which is what lefthook runs hooks with there) and macOS (platforms.yml); the
 # fuller scripts/verify-gates.sh is Linux-only (GNU sed and find, symlinks).
 #
@@ -60,6 +61,19 @@ expect_pass "git commit of a clean file" git commit --quiet -m proof
 printf 'import os\n' > "$planted"
 git add "$planted"
 expect_block "git commit of a staged lint error" "F401" git commit --quiet -m proof
+
+printf 'import os\n' > "$planted" # only the index git builds for -a holds the error; the committed file is clean
+expect_block "git commit -a of a lint error in the unstaged edit" "F401" git commit --quiet -a -m proof
+
+git worktree add --quiet --detach "$work/linked" HEAD # shares the hook, has no .venv: the main checkout's is used
+printf 'import os\n' > "$work/linked/$planted"
+git -C "$work/linked" add "$planted"
+expect_block "git commit of a staged lint error in a linked worktree" "F401" git -C "$work/linked" commit --quiet -m proof
+git -C "$work/linked" reset --quiet --hard HEAD
+printf 'X = 3\n' > "$work/linked/$planted"
+git -C "$work/linked" add "$planted"
+expect_pass "git commit of a clean file in a linked worktree" git -C "$work/linked" commit --quiet -m proof
+git worktree remove --force "$work/linked"
 
 if [ -d .venv/Scripts ]; then bindir=.venv/Scripts; else bindir=.venv/bin; fi
 pinned=$("$bindir/ruff" --version | cut -d' ' -f2)
