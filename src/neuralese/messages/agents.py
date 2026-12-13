@@ -9,7 +9,7 @@ from torch import nn
 
 from neuralese import records
 from neuralese.messages.colour import features
-from neuralese.messages.contexts import Context, shuffled
+from neuralese.messages.contexts import Context, shuffled, torch_threads
 from neuralese.messages.corpus import Round
 from neuralese.messages.settings import Settings
 
@@ -66,35 +66,36 @@ def train_agents(rounds: list[Round], *, seed: int, settings: Settings) -> tuple
     Every batch gives the speaker and the listener independently permuted colour orders; Gaussian noise
     is added to the (already scaled) messages in training only.
     """
-    torch.manual_seed(seed)
-    speaker, listener = Speaker(settings), AgentListener(settings)
-    optimiser = torch.optim.Adam([*speaker.parameters(), *listener.parameters()], lr=settings.agent_lr)
-    generator = torch.Generator().manual_seed(seed)
-    colours = torch.tensor([round_.colours for round_ in rounds])
-    targets = torch.tensor([round_.target for round_ in rounds])
+    with torch_threads(settings.train_threads):
+        torch.manual_seed(seed)
+        speaker, listener = Speaker(settings), AgentListener(settings)
+        optimiser = torch.optim.Adam([*speaker.parameters(), *listener.parameters()], lr=settings.agent_lr)
+        generator = torch.Generator().manual_seed(seed)
+        colours = torch.tensor([round_.colours for round_ in rounds])
+        targets = torch.tensor([round_.target for round_ in rounds])
 
-    def permuted(chosen: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        permutation = torch.rand(len(chosen), 3, generator=generator).argsort(dim=1)
-        moved = torch.gather(colours[chosen], 1, permutation[:, :, None].expand(-1, -1, 3))
-        return moved, (permutation == targets[chosen][:, None]).int().argmax(dim=1)
+        def permuted(chosen: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            permutation = torch.rand(len(chosen), 3, generator=generator).argsort(dim=1)
+            moved = torch.gather(colours[chosen], 1, permutation[:, :, None].expand(-1, -1, 3))
+            return moved, (permutation == targets[chosen][:, None]).int().argmax(dim=1)
 
-    speaker.train()
-    listener.train()
-    for _ in range(settings.agent_epochs):
-        order = torch.randperm(len(rounds), generator=generator)
-        for start in range(0, len(rounds), settings.agent_batch):
-            chosen = order[start : start + settings.agent_batch]
-            speaker_colours, speaker_target = permuted(chosen)
-            listener_colours, listener_target = permuted(chosen)
-            messages = speaker(speaker_colours, speaker_target)
-            messages = messages + torch.randn_like(messages) * settings.channel_noise
-            loss = nn.functional.cross_entropy(listener(messages, listener_colours), listener_target)
-            optimiser.zero_grad()
-            loss.backward()
-            optimiser.step()
-    speaker.eval()
-    listener.eval()
-    return speaker, listener
+        speaker.train()
+        listener.train()
+        for _ in range(settings.agent_epochs):
+            order = torch.randperm(len(rounds), generator=generator)
+            for start in range(0, len(rounds), settings.agent_batch):
+                chosen = order[start : start + settings.agent_batch]
+                speaker_colours, speaker_target = permuted(chosen)
+                listener_colours, listener_target = permuted(chosen)
+                messages = speaker(speaker_colours, speaker_target)
+                messages = messages + torch.randn_like(messages) * settings.channel_noise
+                loss = nn.functional.cross_entropy(listener(messages, listener_colours), listener_target)
+                optimiser.zero_grad()
+                loss.backward()
+                optimiser.step()
+        speaker.eval()
+        listener.eval()
+        return speaker, listener
 
 
 def agent_beliefs(

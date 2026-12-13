@@ -15,6 +15,7 @@ from neuralese.messages.contexts import (
     round_contexts,
     shuffled,
     single_thread,
+    torch_threads,
 )
 from neuralese.messages.corpus import Round
 from neuralese.messages.settings import Settings
@@ -272,3 +273,22 @@ def test_contexts_match_across_thread_counts():
         assert one == many
     finally:
         torch.set_num_threads(original)
+
+
+def test_torch_threads_sets_and_restores_the_count():
+    original = torch.get_num_threads()
+    try:
+        torch.set_num_threads(2)
+        with torch_threads(3):
+            assert torch.get_num_threads() == 3
+        assert torch.get_num_threads() == 2
+        with pytest.raises(RuntimeError, match="boom"):
+            with torch_threads(3):
+                raise RuntimeError("boom")
+        assert torch.get_num_threads() == 2
+    finally:
+        torch.set_num_threads(original)
+
+
+def test_training_threads_default_to_the_published_count():
+    assert Settings().train_threads == 8

@@ -34,3 +34,8 @@ class Settings:
     k_grid: tuple[int, ...] = (1, 3, 5, 10, 20, 50)
     yardstick: float = 0.75
     decline_limit: float = 0.5
+    # Training runs at this many intra-op threads: torch's reductions split work by thread count, so the
+    # weights depend on it (measured: 8 threads gave the same listener on 8 or 4 cores; 1 and 4 threads
+    # gave a different one). The published parts were trained at 8. This does not make weights match
+    # across CPU instruction sets or torch versions.
+    train_threads: int = 8

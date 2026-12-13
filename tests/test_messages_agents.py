@@ -238,3 +238,29 @@ def test_training_sends_the_message_through_the_noisy_channel(synthetic, monkeyp
     assert sent and len(sent) == len(heard)
     for message, received in zip(sent, heard):
         assert torch.allclose(received, message + SETTINGS.channel_noise)
+
+
+def test_agent_training_runs_at_the_pinned_thread_count(synthetic, monkeypatch):
+    seen = []
+    real = torch.nn.functional.cross_entropy
+
+    def spy(*args, **kwargs):
+        seen.append(torch.get_num_threads())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(torch.nn.functional, "cross_entropy", spy)
+    before = torch.get_num_threads()
+    train_agents(synthetic["train"], seed=0, settings=dataclasses.replace(SETTINGS, train_threads=3))
+    assert seen and set(seen) == {3}
+    assert torch.get_num_threads() == before
+
+
+def test_agent_training_restores_the_thread_count_on_an_error(synthetic, monkeypatch):
+    def failing(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(torch.nn.functional, "cross_entropy", failing)
+    before = torch.get_num_threads()
+    with pytest.raises(RuntimeError, match="boom"):
+        train_agents(synthetic["train"], seed=0, settings=dataclasses.replace(SETTINGS, train_threads=3))
+    assert torch.get_num_threads() == before

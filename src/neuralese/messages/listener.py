@@ -13,6 +13,7 @@ from torch.nn.utils.rnn import pack_padded_sequence
 
 from neuralese import records
 from neuralese.messages.colour import features
+from neuralese.messages.contexts import torch_threads
 from neuralese.messages.corpus import Round
 from neuralese.messages.settings import Settings
 
@@ -74,29 +75,30 @@ class HumanListener(nn.Module):
 
 def train_listener(rounds: list[Round], *, seed: int, settings: Settings) -> tuple[HumanListener, Vocabulary]:
     """Train on `rounds`; every batch's colour order is permuted afresh for each example."""
-    torch.manual_seed(seed)
-    vocabulary = Vocabulary.build([round_.description for round_ in rounds], settings.listener_min_count)
-    listener = HumanListener(vocabulary, settings)
-    optimiser = torch.optim.Adam(listener.parameters(), lr=settings.listener_lr)
-    generator = torch.Generator().manual_seed(seed)
-    descriptions = [round_.description for round_ in rounds]
-    colours = torch.tensor([round_.colours for round_ in rounds])
-    targets = torch.tensor([round_.target for round_ in rounds])
-    listener.train()
-    for _ in range(settings.listener_epochs):
-        order = torch.randperm(len(rounds), generator=generator)
-        for start in range(0, len(rounds), settings.listener_batch):
-            chosen = order[start : start + settings.listener_batch]
-            permutation = torch.rand(len(chosen), 3, generator=generator).argsort(dim=1)
-            batch_colours = torch.gather(colours[chosen], 1, permutation[:, :, None].expand(-1, -1, 3))
-            batch_targets = (permutation == targets[chosen][:, None]).int().argmax(dim=1)
-            logits = listener([descriptions[i] for i in chosen.tolist()], batch_colours)
-            loss = nn.functional.cross_entropy(logits, batch_targets)
-            optimiser.zero_grad()
-            loss.backward()
-            optimiser.step()
-    listener.eval()
-    return listener, vocabulary
+    with torch_threads(settings.train_threads):
+        torch.manual_seed(seed)
+        vocabulary = Vocabulary.build([round_.description for round_ in rounds], settings.listener_min_count)
+        listener = HumanListener(vocabulary, settings)
+        optimiser = torch.optim.Adam(listener.parameters(), lr=settings.listener_lr)
+        generator = torch.Generator().manual_seed(seed)
+        descriptions = [round_.description for round_ in rounds]
+        colours = torch.tensor([round_.colours for round_ in rounds])
+        targets = torch.tensor([round_.target for round_ in rounds])
+        listener.train()
+        for _ in range(settings.listener_epochs):
+            order = torch.randperm(len(rounds), generator=generator)
+            for start in range(0, len(rounds), settings.listener_batch):
+                chosen = order[start : start + settings.listener_batch]
+                permutation = torch.rand(len(chosen), 3, generator=generator).argsort(dim=1)
+                batch_colours = torch.gather(colours[chosen], 1, permutation[:, :, None].expand(-1, -1, 3))
+                batch_targets = (permutation == targets[chosen][:, None]).int().argmax(dim=1)
+                logits = listener([descriptions[i] for i in chosen.tolist()], batch_colours)
+                loss = nn.functional.cross_entropy(logits, batch_targets)
+                optimiser.zero_grad()
+                loss.backward()
+                optimiser.step()
+        listener.eval()
+        return listener, vocabulary
 
 
 def beliefs(

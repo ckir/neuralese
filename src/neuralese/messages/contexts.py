@@ -40,14 +40,21 @@ def _candidate_lab() -> torch.Tensor:
 
 
 @contextmanager
-def single_thread() -> Iterator[None]:
-    """Run the block with one intra-op thread (tiny tensors do not pay for eight), then restore the count."""
+def torch_threads(count: int) -> Iterator[None]:
+    """Run the block with `count` intra-op threads, then restore the previous count, also on an error."""
     saved = torch.get_num_threads()
-    torch.set_num_threads(1)
+    torch.set_num_threads(count)
     try:
         yield
     finally:
         torch.set_num_threads(saved)
+
+
+@contextmanager
+def single_thread() -> Iterator[None]:
+    """Run the block with one intra-op thread (tiny tensors do not pay for eight), then restore the count."""
+    with torch_threads(1):
+        yield
 
 
 def _draw(
