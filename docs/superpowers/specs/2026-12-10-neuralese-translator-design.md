@@ -364,6 +364,11 @@ target; the listener must pick it.
   - In the pinned `TwoHopFact.csv` (sha 522d3764...), rows uid 129434, 129435 and 130667 carry the truncated
     answer and first alias "National anthem of" (the real alias is "Nasyid al-Yaman al-wathani"), so each
     answer matches its own prompt. Count and report them if they reach a survivor set; do not repair the file.
+  - On the GPU machine, run `tests/test_controls.py` before any scoring. Its two CUDA-only tests
+    (`test_unrelated_with_a_cuda_generator`, `test_a_cuda_generator_with_vectors_on_the_cpu_gives_a_cpu_result`)
+    are skipped on the CPU-only development machine, and they are the only tests that can catch a broken
+    device move in `random_direction_like` and `unrelated` (`src/neuralese/scoring/controls.py:13,28`;
+    eight mutants that behave identically on the CPU).
 
 ### Stage 4: thoughts, readable English (conditional)
 
