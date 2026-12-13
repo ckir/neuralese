@@ -118,6 +118,28 @@ def test_youden_cutoff_needs_both_samples():
         youden_cutoff(torch.tensor([0.1], **F64), torch.tensor([], **F64))
 
 
+def test_youden_cutoff_weights_unequal_sample_sizes():
+    # real [0.1, 0.2] (n=2), controls [0.15]*3 + [0.5]*3 (n=6); J(tau) = mean(real <= tau) - mean(controls <= tau)
+    # tau 0.1: 1/2 - 0/6 = 1/2; tau 0.15: 1/2 - 3/6 = 0; tau 0.2: 2/2 - 3/6 = 1/2; tau 0.5: 2/2 - 6/6 = 0
+    # 0.1 and 0.2 tie at J = 1/2 and a tie goes to the largest, so 0.2. (The raw count difference real_below -
+    # controls_below is 1, -2, -1, -4 here and would pick 0.1.)
+    real = torch.tensor([0.1, 0.2], **F64)
+    controls = torch.tensor([0.15] * 3 + [0.5] * 3, **F64)
+    assert youden_cutoff(real, controls) == 0.2
+
+
+@pytest.mark.parametrize("where", ["real", "controls"])
+def test_youden_cutoff_rejects_nan(where):
+    real = torch.tensor([0.1, 0.2], **F64)
+    controls = torch.tensor([0.5, 0.6], **F64)
+    if where == "real":
+        real = torch.tensor([0.1, math.nan], **F64)
+    else:
+        controls = torch.tensor([0.5, math.nan], **F64)
+    with pytest.raises(ValueError, match="NaN"):
+        youden_cutoff(real, controls)
+
+
 # --- translate_vector -------------------------------------------------------------------------------
 
 INVENTORY = ["red", "blue", "not red", "green"]
