@@ -20,6 +20,7 @@ from neuralese.messages.score import (
     DECIDING_RECORDS,
     MessagesVerdict,
     make_verdict,
+    refuse_existing_final,
     render_verdict,
     score_split,
     write_development,
@@ -142,6 +143,42 @@ def test_score_split_runs_at_the_pinned_thread_count(world, monkeypatch):
     )
     assert counts and set(counts) == {3}
     assert torch.get_num_threads() == before
+
+
+def test_score_split_builds_contexts_single_threaded(world, monkeypatch, quick):
+    # Spy on round_contexts as score.py calls it (outermost, so the module's context cache cannot hide a call):
+    # every call must see one thread although the run is pinned to 3, and the caller's count comes back after.
+    counts = []
+    underneath = score.round_contexts
+
+    def spy(round_, kind, *, settings):
+        counts.append(torch.get_num_threads())
+        return underneath(round_, kind, settings=settings)
+
+    monkeypatch.setattr(score, "round_contexts", spy)
+    before = torch.get_num_threads()
+    torch.set_num_threads(2)  # the caller's own count, different from the pin (3) and from the single thread (1)
+    try:
+        score_split(
+            "development",
+            world["corpus"],
+            world["agents"],
+            world["translator_listener"],
+            world["translator_vocabulary"],
+            world["scoring_listener"],
+            world["scoring_vocabulary"],
+            world["translator"],
+            "f" * 64,
+            MODEL,
+            settings=replace(SETTINGS, compute_threads=3),
+        )
+        after = torch.get_num_threads()
+    finally:
+        torch.set_num_threads(before)
+    # one "translate" and one "transfer" call per development round, every one on a single thread
+    assert len(counts) == 2 * len(world["development"])
+    assert set(counts) == {1}
+    assert after == 2
 
 
 def by_what(records):
@@ -830,3 +867,37 @@ def test_interrupted_final_leaves_no_final_directory(tmp_path, monkeypatch):
         write_final_set(scores, records, verdict_of(records))
     assert len(calls) == 3
     assert list(scores.iterdir()) == []  # no final/, no .part
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_verdict_writers_refuse_non_finite_values(tmp_path, bad):
+    # a verdict is JSON: NaN and Infinity are not JSON, so a verdict holding one is refused whole
+    records = stub_records()
+    verdict = replace(verdict_of(records), decline_limit=bad)
+    development_scores = tmp_path / "development_scores"
+    with pytest.raises(ValueError):
+        write_development(development_scores, records, verdict)
+    assert list(development_scores.iterdir()) == []  # no development/, no verdict.json, no .part
+    final_records = stub_records(split="test")
+    final_verdict = replace(verdict_of(final_records), decline_limit=bad)
+    final_scores = tmp_path / "final_scores"
+    final_scores.mkdir()
+    with pytest.raises(ValueError):
+        write_final_set(final_scores, final_records, final_verdict)
+    assert list(final_scores.iterdir()) == []  # no final/, no .part
+
+
+def test_dangling_final_symlink_is_refused_before_writing(tmp_path, monkeypatch):
+    scores = tmp_path / "scores"
+    scores.mkdir()
+    (scores / "final").symlink_to(tmp_path / "nowhere")  # exists() is False for it, but the name is taken
+    assert not (scores / "final").exists()
+    with pytest.raises(FinalExistsError, match="already exists"):
+        refuse_existing_final(scores)
+    written = []
+    monkeypatch.setattr(score, "write_final", lambda record, directory: written.append(record.what))
+    records = stub_records(split="test")
+    with pytest.raises(FinalExistsError, match="already exists"):
+        write_final_set(scores, records, verdict_of(records))
+    assert written == []  # refused before any record was written, so no .part folder was made
+    assert [p.name for p in scores.iterdir()] == ["final"] and (scores / "final").is_symlink()
