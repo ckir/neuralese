@@ -310,3 +310,27 @@ def test_a_written_record_sorts_keys_and_indents_two_spaces(tmp_path):
     # the nested object is one level deeper, two more spaces, and its keys are sorted too
     assert lines[lines.index('  "inputs": {') + 1 :][:2] == ['    "base_model": "m",', '    "corpus_sha256": "aaa"']
     assert '  "seed": 1,' in lines and '  "part_type": "listener",' in lines
+
+
+def test_an_unreadable_record_message_carries_the_parsers_own_reason(tmp_path):
+    artifact = _artifact(tmp_path)
+    _write_raw(artifact, '{"part_type": ')
+    try:
+        json.loads('{"part_type": ')
+    except json.JSONDecodeError as error:
+        reason = str(error)
+    with pytest.raises(RecordError) as e:
+        check_record(artifact, _record(), remedy="redo it")
+    assert str(e.value) == f"{artifact}: stored record is unreadable ({reason}). Run: redo it"
+    assert reason != "None" and "line 1" in reason
+
+
+def test_a_code_version_warning_points_at_the_caller_of_check_record(tmp_path):
+    artifact = _artifact(tmp_path)
+    write_record(artifact, _record(code_version="abc1234"))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        check_record(artifact, _record(code_version="def5678"), remedy="x")  # this call is the one blamed
+    (warning,) = caught
+    assert warning.category is records.RecordWarning
+    assert Path(warning.filename).resolve() == Path(__file__).resolve()

@@ -39,3 +39,10 @@ def test_split_boundaries_at_buckets_59_60_79_80():
             break
     assert sorted(found) == [59, 60, 79, 80]
     assert [split_of(found[bucket], seed=0) for bucket in (59, 60, 79, 80)] == ["train", "development", "development", "test"]
+
+
+def test_the_default_seed_is_zero_not_one():
+    # Buckets from int(sha256(f"{seed}:{group}").hexdigest(), 16) % 100, computed with hashlib:
+    # g1 -> 63 (seed 0) / 37 (seed 1); beta -> 81 (seed 0) / 48 (seed 1).
+    assert split_of("g1") == "development" and split_of("g1", seed=1) == "train"
+    assert split_of("beta") == "test" and split_of("beta", seed=1) == "train"

@@ -144,3 +144,24 @@ def test_cli_messages_translate_parses_round_vector_seed_json_and_artifacts():
     with pytest.raises(SystemExit) as stopped:
         parser.parse_args(["messages", "translate", "--seed", "one"])
     assert stopped.value.code == 2
+
+
+def _usage_error(capsys, argv):
+    import pytest
+
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(argv)
+    assert stopped.value.code == 2
+    return capsys.readouterr().err
+
+
+def test_cli_bad_examples_value_says_what_is_wrong(capsys):
+    base = ["stage0", "count", "--model", "pythia", "--format", "float32", "--out", "x.json", "--sample", "5"]
+    assert "argument --examples: 'two' is not an integer" in _usage_error(capsys, [*base, "--examples", "two"])
+    assert "argument --examples: '0' is not a positive integer" in _usage_error(capsys, [*base, "--examples", "0"])
+
+
+def test_cli_bad_shard_value_says_what_is_wrong(capsys):
+    base = ["stage0", "count", "--model", "pythia", "--format", "float32", "--out", "x.json", "--sample", "5"]
+    assert "argument --shard: '1' is not of the form I/K" in _usage_error(capsys, [*base, "--shard", "1"])
+    assert "argument --shard: '2/2' is not a shard: I must be below K" in _usage_error(capsys, [*base, "--shard", "2/2"])

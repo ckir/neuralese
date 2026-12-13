@@ -169,3 +169,29 @@ def test_code_version_is_unknown_in_a_repository_with_no_commits(tmp_path):
     repo.mkdir()
     _git(repo, "init", "-q")
     assert provenance.code_version(repo) == "unknown"
+
+
+def test_sha256_file_reads_in_bounded_chunks(tmp_path, monkeypatch):
+    data = b"0123456789abcdef" * (5 << 16)  # 5 MiB, so a bounded reader needs at least five reads
+    path = tmp_path / "big"
+    path.write_bytes(data)
+    sizes = []
+
+    class Spy:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.handle.close()
+
+        def read(self, size=-1):
+            sizes.append(size)
+            return self.handle.read(size)
+
+    monkeypatch.setattr(provenance, "open", lambda name, mode: Spy(open(name, mode)), raising=False)
+    assert provenance.sha256_file(path) == hashlib.sha256(data).hexdigest()
+    assert len(sizes) >= 6  # five data reads and the empty one that ends the loop
+    assert all(isinstance(size, int) and 0 < size <= 1 << 20 for size in sizes), sizes
