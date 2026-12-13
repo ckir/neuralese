@@ -142,7 +142,7 @@ def test_a_corrupt_gates_file_is_a_known_error(setup, capsys, text):
     (root / "gates.json").write_text(text)
     assert train(setup, "agents") == 3
     captured = capsys.readouterr()
-    assert "unreadable" in captured.err and "--step listeners" in captured.err
+    assert "unreadable" in captured.err and "--step all" in captured.err
     assert len(captured.err.splitlines()) == 1
     assert "Traceback" not in captured.err
     with pytest.raises(RecordError, match="unreadable"):
@@ -1080,6 +1080,23 @@ def test_translate_vector_with_a_round_uses_the_vector(scorable, monkeypatch, ca
     translator = json.loads((scorable / "messages" / "translator.json").read_text())
     assert cutoff == translator["cutoffs"]["split"]
     assert "condition: split" in out
+
+
+def test_translate_runs_at_the_pinned_thread_count(scorable, monkeypatch, capsys):
+    monkeypatch.setattr(commands, "current_settings", lambda: dataclasses.replace(TINY, compute_threads=3))
+    counts = []
+    real = commands.translate_vector
+
+    def spy(*args, **kwargs):
+        counts.append(torch.get_num_threads())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(commands, "translate_vector", spy)
+    before = torch.get_num_threads()
+    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    assert (code, err) == (0, "")
+    assert counts and set(counts) == {3}
+    assert torch.get_num_threads() == before
 
 
 def test_translate_without_a_vector_gives_the_speaker_the_round_in_its_keyed_order(scorable, monkeypatch, capsys):

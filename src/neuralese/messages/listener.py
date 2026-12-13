@@ -75,7 +75,7 @@ class HumanListener(nn.Module):
 
 def train_listener(rounds: list[Round], *, seed: int, settings: Settings) -> tuple[HumanListener, Vocabulary]:
     """Train on `rounds`; every batch's colour order is permuted afresh for each example."""
-    with torch_threads(settings.train_threads):
+    with torch_threads(settings.compute_threads):
         torch.manual_seed(seed)
         vocabulary = Vocabulary.build([round_.description for round_ in rounds], settings.listener_min_count)
         listener = HumanListener(vocabulary, settings)

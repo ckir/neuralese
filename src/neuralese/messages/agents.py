@@ -66,7 +66,7 @@ def train_agents(rounds: list[Round], *, seed: int, settings: Settings) -> tuple
     Every batch gives the speaker and the listener independently permuted colour orders; Gaussian noise
     is added to the (already scaled) messages in training only.
     """
-    with torch_threads(settings.train_threads):
+    with torch_threads(settings.compute_threads):
         torch.manual_seed(seed)
         speaker, listener = Speaker(settings), AgentListener(settings)
         optimiser = torch.optim.Adam([*speaker.parameters(), *listener.parameters()], lr=settings.agent_lr)

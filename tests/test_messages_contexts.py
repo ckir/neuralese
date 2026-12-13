@@ -291,4 +291,4 @@ def test_torch_threads_sets_and_restores_the_count():
 
 
 def test_training_threads_default_to_the_published_count():
-    assert Settings().train_threads == 8
+    assert Settings().compute_threads == 8

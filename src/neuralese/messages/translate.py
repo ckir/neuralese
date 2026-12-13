@@ -12,7 +12,7 @@ import torch
 from neuralese import records
 from neuralese.messages.agents import AgentListener, Speaker, agent_beliefs
 from neuralese.messages.baselines import direct_pool, neighbours, vote
-from neuralese.messages.contexts import Context, key_generator, round_contexts, single_thread
+from neuralese.messages.contexts import Context, key_generator, round_contexts, single_thread, torch_threads
 from neuralese.messages.corpus import Round, build_inventory
 from neuralese.messages.items import agent_picks, item_scores, speaker_messages
 from neuralese.messages.listener import HumanListener, Vocabulary, beliefs
@@ -104,20 +104,21 @@ def translate_vector(
     settings: Settings,
 ) -> Match:
     """The inventory description whose human beliefs over `contexts` are closest to the agent's, or a decline."""
-    if not inventory:
-        raise ValueError("the inventory is empty")
-    if not contexts:
-        raise ValueError("a translation needs at least one context")
-    _check_vocabulary(listener, vocabulary)
-    colours = torch.tensor([[context.colours for context in contexts]])
-    p_agent = agent_beliefs(agent_listener, vector[None], colours, floor=settings.probability_floor)
-    p_human = beliefs(listener, listener.encode_text(inventory), colours, floor=settings.probability_floor)
-    values, indices = best_matches(divergence(p_agent, p_human))
-    closeness = float(values[0])
-    if not math.isfinite(closeness):
-        raise NoFiniteCloseness("the vector gives no finite closeness: its entries are too large to match")
-    declined = closeness > cutoff
-    return Match(None if declined else inventory[int(indices[0])], closeness, declined)
+    with torch_threads(settings.compute_threads):
+        if not inventory:
+            raise ValueError("the inventory is empty")
+        if not contexts:
+            raise ValueError("a translation needs at least one context")
+        _check_vocabulary(listener, vocabulary)
+        colours = torch.tensor([[context.colours for context in contexts]])
+        p_agent = agent_beliefs(agent_listener, vector[None], colours, floor=settings.probability_floor)
+        p_human = beliefs(listener, listener.encode_text(inventory), colours, floor=settings.probability_floor)
+        values, indices = best_matches(divergence(p_agent, p_human))
+        closeness = float(values[0])
+        if not math.isfinite(closeness):
+            raise NoFiniteCloseness("the vector gives no finite closeness: its entries are too large to match")
+        declined = closeness > cutoff
+        return Match(None if declined else inventory[int(indices[0])], closeness, declined)
 
 
 def choose_threshold(table: list[dict], *, decline_limit: float) -> tuple[int, bool]:
@@ -283,85 +284,86 @@ def calibrate(
     one row per T with its inventory size, cut-offs, declined shares, control acceptance rates and development
     scores. `direct_k` is the k of `settings.k_grid` whose four deciding development scores have the largest minimum.
     """
-    _check_vocabulary(listener, vocabulary)
-    if not agents:
-        raise ValueError("calibration needs at least one agent seed")
-    seeds = sorted(agents)
-    floor = settings.probability_floor
-    grid = list(dict.fromkeys(settings.inventory_grid))
-    inventories = {t: build_inventory(half_a_rounds, t) for t in grid}
-    longest = inventories[min(grid)]
-    for t, inventory in inventories.items():
-        if not inventory:
-            raise ValueError(f"no description is used at least {t} times in the half-A rounds")
-        if inventory != longest[: len(inventory)]:
-            raise ValueError(f"the inventory at T={t} is not a prefix of the inventory at T={min(grid)}")
-    rows_of = condition_rows(dev_rounds)
-    for condition, rows in rows_of.items():
-        if len(rows) < 2:
-            raise ValueError(f"calibration needs at least two development rounds in {condition}, found {len(rows)}")
-
-    with single_thread():
-        translate_contexts = [round_contexts(r, "translate", settings=settings) for r in dev_rounds]
-        transfer_contexts = [round_contexts(r, "transfer", settings=settings) for r in dev_rounds]
-    colours = torch.tensor([[context.colours for context in row] for row in translate_contexts])
-
-    vectors: dict[int, dict[str, torch.Tensor]] = {}
-    picks: dict[int, torch.Tensor] = {}
-    for seed in seeds:
-        speaker, agent_listener = agents[seed]
-        vectors[seed] = seed_vectors(speaker, dev_rounds, seed, rows_of)
-        real = vectors[seed]["real"]
-        picks[seed] = agent_picks(agent_listener, real, transfer_contexts)
-
-    text = listener.encode_text(longest)
-    best, chosen = match_chunks(
-        listener, text, agents, vectors, colours, {t: len(inventories[t]) for t in grid}, floor=floor
-    )
-
-    table = []
-    for t in grid:
-        cutoffs, declined = {}, {}
-        accepted = {"random_direction": {}, "unrelated": {}}
+    with torch_threads(settings.compute_threads):
+        _check_vocabulary(listener, vocabulary)
+        if not agents:
+            raise ValueError("calibration needs at least one agent seed")
+        seeds = sorted(agents)
+        floor = settings.probability_floor
+        grid = list(dict.fromkeys(settings.inventory_grid))
+        inventories = {t: build_inventory(half_a_rounds, t) for t in grid}
+        longest = inventories[min(grid)]
+        for t, inventory in inventories.items():
+            if not inventory:
+                raise ValueError(f"no description is used at least {t} times in the half-A rounds")
+            if inventory != longest[: len(inventory)]:
+                raise ValueError(f"the inventory at T={t} is not a prefix of the inventory at T={min(grid)}")
+        rows_of = condition_rows(dev_rounds)
         for condition, rows in rows_of.items():
-            pooled = {kind: torch.cat([best[t][s][kind][rows] for s in seeds]).to(torch.float64) for kind in KINDS}
-            cutoff = youden_cutoff(pooled["real"], torch.cat([pooled["random_direction"], pooled["unrelated"]]))
-            cutoffs[condition] = cutoff
-            declined[condition] = _share(pooled["real"] > cutoff)
-            for kind in accepted:
-                accepted[kind][condition] = _share(pooled[kind] <= cutoff)
-        round_cutoff = torch.tensor([cutoffs[r.condition] for r in dev_rounds], dtype=torch.float64)
-        found = []
+            if len(rows) < 2:
+                raise ValueError(f"calibration needs at least two development rounds in {condition}, found {len(rows)}")
+
+        with single_thread():
+            translate_contexts = [round_contexts(r, "translate", settings=settings) for r in dev_rounds]
+            transfer_contexts = [round_contexts(r, "transfer", settings=settings) for r in dev_rounds]
+        colours = torch.tensor([[context.colours for context in row] for row in translate_contexts])
+
+        vectors: dict[int, dict[str, torch.Tensor]] = {}
+        picks: dict[int, torch.Tensor] = {}
         for seed in seeds:
-            refused = (best[t][seed]["real"].to(torch.float64) > round_cutoff).tolist()
-            english = [
-                None if no else inventories[t][index] for no, index in zip(refused, chosen[t][seed]["real"].tolist())
-            ]
-            found.append(item_scores(english, picks[seed], transfer_contexts, listener, vocabulary))
-        scores = _mean_scores(found, rows_of)
-        table.append(
-            {
-                "threshold": t,
-                "inventory_size": len(inventories[t]),
-                "cutoffs": cutoffs,
-                "declined": declined,
-                "accepted": accepted,
-                "scores": scores,
-            }
+            speaker, agent_listener = agents[seed]
+            vectors[seed] = seed_vectors(speaker, dev_rounds, seed, rows_of)
+            real = vectors[seed]["real"]
+            picks[seed] = agent_picks(agent_listener, real, transfer_contexts)
+
+        text = listener.encode_text(longest)
+        best, chosen = match_chunks(
+            listener, text, agents, vectors, colours, {t: len(inventories[t]) for t in grid}, floor=floor
         )
-    direct_k = _choose_direct_k(
-        train_rounds, agents, vectors, picks, rows_of, transfer_contexts, listener, vocabulary, settings
-    )
-    threshold, feasible = choose_threshold(table, decline_limit=settings.decline_limit)
-    row = next(entry for entry in table if entry["threshold"] == threshold)
-    return {
-        "threshold": threshold,
-        "inventory": inventories[threshold],
-        "cutoffs": row["cutoffs"],
-        "feasible": feasible,
-        "table": table,
-        "direct_k": direct_k,
-    }
+
+        table = []
+        for t in grid:
+            cutoffs, declined = {}, {}
+            accepted = {"random_direction": {}, "unrelated": {}}
+            for condition, rows in rows_of.items():
+                pooled = {kind: torch.cat([best[t][s][kind][rows] for s in seeds]).to(torch.float64) for kind in KINDS}
+                cutoff = youden_cutoff(pooled["real"], torch.cat([pooled["random_direction"], pooled["unrelated"]]))
+                cutoffs[condition] = cutoff
+                declined[condition] = _share(pooled["real"] > cutoff)
+                for kind in accepted:
+                    accepted[kind][condition] = _share(pooled[kind] <= cutoff)
+            round_cutoff = torch.tensor([cutoffs[r.condition] for r in dev_rounds], dtype=torch.float64)
+            found = []
+            for seed in seeds:
+                refused = (best[t][seed]["real"].to(torch.float64) > round_cutoff).tolist()
+                english = [
+                    None if no else inventories[t][index] for no, index in zip(refused, chosen[t][seed]["real"].tolist())
+                ]
+                found.append(item_scores(english, picks[seed], transfer_contexts, listener, vocabulary))
+            scores = _mean_scores(found, rows_of)
+            table.append(
+                {
+                    "threshold": t,
+                    "inventory_size": len(inventories[t]),
+                    "cutoffs": cutoffs,
+                    "declined": declined,
+                    "accepted": accepted,
+                    "scores": scores,
+                }
+            )
+        direct_k = _choose_direct_k(
+            train_rounds, agents, vectors, picks, rows_of, transfer_contexts, listener, vocabulary, settings
+        )
+        threshold, feasible = choose_threshold(table, decline_limit=settings.decline_limit)
+        row = next(entry for entry in table if entry["threshold"] == threshold)
+        return {
+            "threshold": threshold,
+            "inventory": inventories[threshold],
+            "cutoffs": row["cutoffs"],
+            "feasible": feasible,
+            "table": table,
+            "direct_k": direct_k,
+        }
 
 
 def save_translator(path: Path, result: dict, record: records.StoredRecord) -> None:

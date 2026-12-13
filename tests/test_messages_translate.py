@@ -166,6 +166,24 @@ def test_translate_vector_picks_the_description_with_the_least_divergence():
     assert match.closeness == pytest.approx(min(by_hand), abs=1e-5)
 
 
+def test_translate_vector_runs_at_the_pinned_thread_count(monkeypatch):
+    listener, vocabulary, agent = untrained_models(seed=11)
+    vector = torch.randn(SETTINGS.message_width)
+    counts = []
+    real = translate.beliefs
+
+    def spy(*args, **kwargs):
+        counts.append(torch.get_num_threads())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(translate, "beliefs", spy)
+    before = torch.get_num_threads()
+    settings = replace(SETTINGS, compute_threads=3)
+    translate_vector(vector, CONTEXTS, math.inf, agent, listener, vocabulary, INVENTORY, settings=settings)
+    assert set(counts) == {3}
+    assert torch.get_num_threads() == before
+
+
 def test_translate_vector_runs_in_inference_mode():
     listener, vocabulary, agent = untrained_models()
     modes = []
@@ -322,6 +340,29 @@ def test_human_beliefs_are_computed_once_per_round_and_context(monkeypatch):
     assert sorted(shape[0] for shape in translate_shapes) == [44, 256]
     assert all(modes)
     assert {"threshold", "inventory", "cutoffs", "feasible", "table", "direct_k"} == set(result)
+
+
+def test_calibrate_runs_at_the_pinned_thread_count(monkeypatch):
+    settings = replace(SETTINGS, translate_contexts=2, transfer_contexts=3, inventory_grid=(1, 2, 3), compute_threads=3)
+    development = hand_rounds(300)
+    half_a = hand_rounds(40, game="ga") + hand_rounds(40, game="gb")
+    stub_contexts(monkeypatch, 2, 3)
+    torch.manual_seed(4)
+    vocabulary = Vocabulary.build([r.description for r in half_a], 1)
+    listener = HumanListener(vocabulary, settings)
+    agents = {seed: (Speaker(settings), AgentListener(settings)) for seed in (0, 1, 2)}
+    counts = []
+    real = listener.encode_colours
+
+    def spy(colours):
+        counts.append(torch.get_num_threads())
+        return real(colours)
+
+    listener.encode_colours = spy
+    before = torch.get_num_threads()
+    calibrate(development, agents, listener, vocabulary, half_a, half_a, settings=settings)
+    assert set(counts) == {3}
+    assert torch.get_num_threads() == before
 
 
 def test_every_round_has_its_contexts_generated_once(monkeypatch):

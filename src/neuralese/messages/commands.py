@@ -18,7 +18,7 @@ from neuralese.fetch import FetchError
 from neuralese.messages import gates
 from neuralese.messages.agents import agent_success, load_agents, save_agents, train_agents
 from neuralese.messages.colour import ciede2000, condition_of, to_lab
-from neuralese.messages.contexts import Context, ContextError, generate_context, key_generator, shuffled
+from neuralese.messages.contexts import Context, ContextError, generate_context, key_generator, shuffled, torch_threads
 from neuralese.messages.corpus import CorpusLayoutError, build_inventory, load_corpus, split_rounds
 from neuralese.messages.listener import load_listener, save_listener, train_listener
 from neuralese.messages.score import refuse_existing_final, render_verdict, score_split, write_development, write_final_set
@@ -126,9 +126,9 @@ def _gates(root: Path) -> dict:
     try:
         found = json.loads(path.read_text())
     except (ValueError, UnicodeDecodeError) as error:
-        raise RecordError(f"{path} is unreadable ({error}). Delete it and run: {TRAIN_COMMAND} --step listeners, then --step agents") from error
+        raise RecordError(f"{path} is unreadable ({error}). Run: {TRAIN_COMMAND} --step all") from error
     if not isinstance(found, dict):
-        raise RecordError(f"{path} is unreadable (expected a JSON object, found {type(found).__name__}). Delete it and run: {TRAIN_COMMAND} --step listeners, then --step agents")
+        raise RecordError(f"{path} is unreadable (expected a JSON object, found {type(found).__name__}). Run: {TRAIN_COMMAND} --step all")
     return found
 
 
@@ -568,32 +568,33 @@ def _translate(root: Path, args: argparse.Namespace) -> int:
 
     # Slot order leaks the answer: the colours are put in a keyed order, as the corpus rounds are by `_round_of`.
     key = json.dumps(given, sort_keys=True, separators=(",", ":"))
-    if vector is None:
-        heard = shuffled(Context(colours, target), "speaker:" + key)
-        with torch.inference_mode():
-            vector = speaker(torch.tensor([heard.colours]), torch.tensor([heard.target]))[0]
-    generator = key_generator("translate:" + key)
-    try:
-        generated = [
-            generate_context(colours[target], condition, generator, settings=settings)
-            for _ in range(settings.translate_contexts - 1)
-        ]
-    except ContextError as error:
-        raise InputError(str(error)) from None
-    contexts = [shuffled(Context(colours, target), "round:" + key), *generated]
-    try:
-        match = translate_vector(
-            vector,
-            contexts,
-            translator["cutoffs"][condition],
-            agent_listener,
-            listener,
-            vocabulary,
-            translator["inventory"],
-            settings=settings,
-        )
-    except NoFiniteCloseness as error:
-        raise InputError(str(error)) from None
+    with torch_threads(settings.compute_threads):
+        if vector is None:
+            heard = shuffled(Context(colours, target), "speaker:" + key)
+            with torch.inference_mode():
+                vector = speaker(torch.tensor([heard.colours]), torch.tensor([heard.target]))[0]
+        generator = key_generator("translate:" + key)
+        try:
+            generated = [
+                generate_context(colours[target], condition, generator, settings=settings)
+                for _ in range(settings.translate_contexts - 1)
+            ]
+        except ContextError as error:
+            raise InputError(str(error)) from None
+        contexts = [shuffled(Context(colours, target), "round:" + key), *generated]
+        try:
+            match = translate_vector(
+                vector,
+                contexts,
+                translator["cutoffs"][condition],
+                agent_listener,
+                listener,
+                vocabulary,
+                translator["inventory"],
+                settings=settings,
+            )
+        except NoFiniteCloseness as error:
+            raise InputError(str(error)) from None
     if args.json:
         document = {
             "english": match.description,

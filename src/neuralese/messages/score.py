@@ -20,7 +20,7 @@ import torch
 from neuralese import pins
 from neuralese.messages.agents import AgentListener, Speaker
 from neuralese.messages.baselines import NO_MESSAGE, direct, direct_pool, human_reference, random_descriptions
-from neuralese.messages.contexts import Context, round_contexts, shuffled, single_thread
+from neuralese.messages.contexts import Context, round_contexts, shuffled, single_thread, torch_threads
 from neuralese.messages.corpus import Corpus, build_inventory, split_rounds
 from neuralese.messages.items import agent_picks, item_scores
 from neuralese.messages.listener import HumanListener, Vocabulary
@@ -192,139 +192,140 @@ def score_split(
     English. Belief matching goes through the same functions, over the same encoding of the inventory and the
     same chunks of rounds, as `calibrate`, so a vector at a cut-off is declined here exactly when it was there.
     """
-    if split not in SPLITS:
-        raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
-    seeds = tuple(sorted(agents))
-    if seeds != tuple(settings.agent_seeds):
-        raise ValueError(f"scoring needs the agents of seeds {list(settings.agent_seeds)}, got {list(seeds)}")
-    _check_vocabulary(translator_listener, translator_vocabulary)
-    _check_vocabulary(scoring_listener, scoring_vocabulary)
-    floor = settings.probability_floor
-    rounds = split_rounds(corpus, split)
-    train_rounds = split_rounds(corpus, "train")  # both halves: the direct baseline draws on all of them
-    half_a = split_rounds(corpus, "train", half="A")
-    inventory = list(translator["inventory"])
-    cutoffs = translator["cutoffs"]
-    direct_k = translator["direct_k"]
-    # calibrate encodes the inventory of the smallest T and reads leading columns; so does scoring
-    longest = build_inventory(half_a, min(settings.inventory_grid))
-    if not inventory or inventory != longest[: len(inventory)]:
-        raise ValueError("the translator's inventory is not a prefix of the half-A inventory at the smallest T")
-    rows_of = condition_rows(rounds)
-    for condition, rows in rows_of.items():
-        if len(rows) < 2:
-            raise ValueError(f"scoring needs at least two {split} rounds in {condition}, found {len(rows)}")
-    everything = {**rows_of, "all": torch.arange(len(rounds))}
+    with torch_threads(settings.compute_threads):
+        if split not in SPLITS:
+            raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
+        seeds = tuple(sorted(agents))
+        if seeds != tuple(settings.agent_seeds):
+            raise ValueError(f"scoring needs the agents of seeds {list(settings.agent_seeds)}, got {list(seeds)}")
+        _check_vocabulary(translator_listener, translator_vocabulary)
+        _check_vocabulary(scoring_listener, scoring_vocabulary)
+        floor = settings.probability_floor
+        rounds = split_rounds(corpus, split)
+        train_rounds = split_rounds(corpus, "train")  # both halves: the direct baseline draws on all of them
+        half_a = split_rounds(corpus, "train", half="A")
+        inventory = list(translator["inventory"])
+        cutoffs = translator["cutoffs"]
+        direct_k = translator["direct_k"]
+        # calibrate encodes the inventory of the smallest T and reads leading columns; so does scoring
+        longest = build_inventory(half_a, min(settings.inventory_grid))
+        if not inventory or inventory != longest[: len(inventory)]:
+            raise ValueError("the translator's inventory is not a prefix of the half-A inventory at the smallest T")
+        rows_of = condition_rows(rounds)
+        for condition, rows in rows_of.items():
+            if len(rows) < 2:
+                raise ValueError(f"scoring needs at least two {split} rounds in {condition}, found {len(rows)}")
+        everything = {**rows_of, "all": torch.arange(len(rounds))}
 
-    # Every round's contexts are made once and used for every seed and every kind of vector.
-    with single_thread():
-        translate_contexts = [round_contexts(r, "translate", settings=settings) for r in rounds]
-        contexts = {
-            "transfer": [round_contexts(r, "transfer", settings=settings) for r in rounds],
-            "in_round": [[shuffled(Context(r.colours, r.target), f"listener:{r.game}:{r.number}")] for r in rounds],
+        # Every round's contexts are made once and used for every seed and every kind of vector.
+        with single_thread():
+            translate_contexts = [round_contexts(r, "translate", settings=settings) for r in rounds]
+            contexts = {
+                "transfer": [round_contexts(r, "transfer", settings=settings) for r in rounds],
+                "in_round": [[shuffled(Context(r.colours, r.target), f"listener:{r.game}:{r.number}")] for r in rounds],
+            }
+        answers = {place: torch.tensor([[c.target for c in row] for row in contexts[place]]) for place in PLACES}
+        colours = torch.tensor([[context.colours for context in row] for row in translate_contexts])
+
+        vectors = {seed: seed_vectors(agents[seed][0], rounds, seed, rows_of) for seed in seeds}
+        # the agent's pick comes from the seed's REAL message, whatever vector the English was chosen for
+        picks = {
+            place: {seed: agent_picks(agents[seed][1], vectors[seed]["real"], contexts[place]) for seed in seeds}
+            for place in PLACES
         }
-    answers = {place: torch.tensor([[c.target for c in row] for row in contexts[place]]) for place in PLACES}
-    colours = torch.tensor([[context.colours for context in row] for row in translate_contexts])
+        best, chosen = match_chunks(
+            translator_listener,
+            translator_listener.encode_text(longest),
+            agents,
+            vectors,
+            colours,
+            {"inventory": len(inventory)},
+            floor=floor,
+        )
+        best, chosen = best["inventory"], chosen["inventory"]
+        round_cutoff = torch.tensor([cutoffs[r.condition] for r in rounds], dtype=torch.float64)
+        declined = {
+            kind: torch.stack([best[seed][kind].to(torch.float64) > round_cutoff for seed in seeds]) for kind in KINDS
+        }  # [seeds, rounds]
+        english: dict[str, dict[int, list[str | None]]] = {
+            "real": {}, "random_direction": {}, "unrelated": {}, "random": {}, "direct": {}, "human": {},
+        }
+        random_english = random_descriptions(rounds, inventory)
+        human_english = human_reference(rounds)
+        for row, seed in enumerate(seeds):
+            for kind in KINDS:
+                english[kind][seed] = [
+                    None if no else inventory[index]
+                    for no, index in zip(declined[kind][row].tolist(), chosen[seed][kind].tolist())
+                ]
+            english["random"][seed] = random_english
+            english["human"][seed] = human_english
+            pool = direct_pool(train_rounds, agents[seed][0])
+            english["direct"][seed] = direct(pool, vectors[seed]["real"], direct_k)
 
-    vectors = {seed: seed_vectors(agents[seed][0], rounds, seed, rows_of) for seed in seeds}
-    # the agent's pick comes from the seed's REAL message, whatever vector the English was chosen for
-    picks = {
-        place: {seed: agent_picks(agents[seed][1], vectors[seed]["real"], contexts[place]) for seed in seeds}
-        for place in PLACES
-    }
-    best, chosen = match_chunks(
-        translator_listener,
-        translator_listener.encode_text(longest),
-        agents,
-        vectors,
-        colours,
-        {"inventory": len(inventory)},
-        floor=floor,
-    )
-    best, chosen = best["inventory"], chosen["inventory"]
-    round_cutoff = torch.tensor([cutoffs[r.condition] for r in rounds], dtype=torch.float64)
-    declined = {
-        kind: torch.stack([best[seed][kind].to(torch.float64) > round_cutoff for seed in seeds]) for kind in KINDS
-    }  # [seeds, rounds]
-    english: dict[str, dict[int, list[str | None]]] = {
-        "real": {}, "random_direction": {}, "unrelated": {}, "random": {}, "direct": {}, "human": {},
-    }
-    random_english = random_descriptions(rounds, inventory)
-    human_english = human_reference(rounds)
-    for row, seed in enumerate(seeds):
-        for kind in KINDS:
-            english[kind][seed] = [
-                None if no else inventory[index]
-                for no, index in zip(declined[kind][row].tolist(), chosen[seed][kind].tolist())
-            ]
-        english["random"][seed] = random_english
-        english["human"][seed] = human_english
-        pool = direct_pool(train_rounds, agents[seed][0])
-        english["direct"][seed] = direct(pool, vectors[seed]["real"], direct_k)
+        # items[place][source][measure]: [seeds, rounds]
+        items = {}
+        for place in PLACES:
+            items[place] = {}
+            for source in english:
+                scored = [
+                    item_scores(english[source][seed], picks[place][seed], contexts[place], scoring_listener, scoring_vocabulary)
+                    for seed in seeds
+                ]
+                items[place][source] = {measure: torch.stack([part[measure] for part in scored]) for measure in MEASURES}
+        success = {
+            place: torch.stack([(picks[place][seed] == answers[place]).to(torch.float64).mean(dim=1) for seed in seeds])
+            for place in PLACES
+        }  # [seeds, rounds]: the agent listener's own hits
+        known = set(inventory)
+        in_inventory = torch.tensor([r.description in known for r in rounds])
 
-    # items[place][source][measure]: [seeds, rounds]
-    items = {}
-    for place in PLACES:
-        items[place] = {}
-        for source in english:
-            scored = [
-                item_scores(english[source][seed], picks[place][seed], contexts[place], scoring_listener, scoring_vocabulary)
-                for seed in seeds
-            ]
-            items[place][source] = {measure: torch.stack([part[measure] for part in scored]) for measure in MEASURES}
-    success = {
-        place: torch.stack([(picks[place][seed] == answers[place]).to(torch.float64).mean(dim=1) for seed in seeds])
-        for place in PLACES
-    }  # [seeds, rounds]: the agent listener's own hits
-    known = set(inventory)
-    in_inventory = torch.tensor([r.description in known for r in rounds])
-
-    records: list[ScoreRecord] = []
-    for place in PLACES:
-        for measure in MEASURES:
-            for condition in RECORD_CONDITIONS:
-                rows = everything[condition]
-                mine = items[place]["real"][measure][:, rows]
-                headline = torch.tensor(mine.mean(dim=0).tolist(), dtype=torch.float64).mean()
-                comparisons = []
-                for name, kind in COMPARISONS:
-                    if name == "no_message":
-                        other = torch.full_like(mine, NO_MESSAGE)
-                    else:
-                        other = items[place][name][measure][:, rows]
-                    comparisons.append(_comparison(name, kind, mine, other))
-                parts = {
-                    "declined_share": _share(declined["real"][:, rows]),
-                    "random_direction_accepted": _share(~declined["random_direction"][:, rows]),
-                    "unrelated_accepted": _share(~declined["unrelated"][:, rows]),
-                    "agent_in_round_success": float(success["in_round"][:, rows].mean()),
-                    "agent_transfer_target": float(success["transfer"][:, rows].mean()),
-                    "inventory_coverage": _share(in_inventory[rows]),
-                    **{f"seed_{seed}": float(mine[row].mean()) for row, seed in enumerate(seeds)},
-                }
-                records.append(
-                    make_record(
-                        what=f"messages/{place}/{measure}/{condition}",
-                        split=split,
-                        n_items=len(rows),
-                        translator=float(headline),
-                        comparisons=comparisons,
-                        deciding=DECIDING,
-                        parts=parts,
-                        model=dict(part_records),
-                        data_sha256=pins.CORPUS_SHA256,
-                        number_format="float32",
-                        seeds=seeds,
+        records: list[ScoreRecord] = []
+        for place in PLACES:
+            for measure in MEASURES:
+                for condition in RECORD_CONDITIONS:
+                    rows = everything[condition]
+                    mine = items[place]["real"][measure][:, rows]
+                    headline = torch.tensor(mine.mean(dim=0).tolist(), dtype=torch.float64).mean()
+                    comparisons = []
+                    for name, kind in COMPARISONS:
+                        if name == "no_message":
+                            other = torch.full_like(mine, NO_MESSAGE)
+                        else:
+                            other = items[place][name][measure][:, rows]
+                        comparisons.append(_comparison(name, kind, mine, other))
+                    parts = {
+                        "declined_share": _share(declined["real"][:, rows]),
+                        "random_direction_accepted": _share(~declined["random_direction"][:, rows]),
+                        "unrelated_accepted": _share(~declined["unrelated"][:, rows]),
+                        "agent_in_round_success": float(success["in_round"][:, rows].mean()),
+                        "agent_transfer_target": float(success["transfer"][:, rows].mean()),
+                        "inventory_coverage": _share(in_inventory[rows]),
+                        **{f"seed_{seed}": float(mine[row].mean()) for row, seed in enumerate(seeds)},
+                    }
+                    records.append(
+                        make_record(
+                            what=f"messages/{place}/{measure}/{condition}",
+                            split=split,
+                            n_items=len(rows),
+                            translator=float(headline),
+                            comparisons=comparisons,
+                            deciding=DECIDING,
+                            parts=parts,
+                            model=dict(part_records),
+                            data_sha256=pins.CORPUS_SHA256,
+                            number_format="float32",
+                            seeds=seeds,
+                        )
                     )
-                )
-    verdict = make_verdict(
-        records,
-        split=split,
-        translator_sha256=translator_sha256,
-        declined_share={condition: _share(declined["real"][:, rows_of[condition]]) for condition in CONDITIONS},
-        decline_limit=settings.decline_limit,
-    )
-    return records, verdict
+        verdict = make_verdict(
+            records,
+            split=split,
+            translator_sha256=translator_sha256,
+            declined_share={condition: _share(declined["real"][:, rows_of[condition]]) for condition in CONDITIONS},
+            decline_limit=settings.decline_limit,
+        )
+        return records, verdict
 
 
 # --- writing -------------------------------------------------------------------------------------------

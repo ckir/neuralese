@@ -2,7 +2,7 @@ import errno
 import functools
 import json
 import os
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import pytest
 import torch
@@ -109,6 +109,38 @@ def run(world, split="development", *, translator=None, scoring=None):
 @pytest.fixture(scope="module")
 def scored(world):
     return run(world)
+
+
+def test_score_split_runs_at_the_pinned_thread_count(world, monkeypatch):
+    counts = []
+    real_match, real_picks = score.match_chunks, score.agent_picks
+
+    def match_spy(*args, **kwargs):
+        counts.append(torch.get_num_threads())
+        return real_match(*args, **kwargs)
+
+    def picks_spy(*args, **kwargs):
+        counts.append(torch.get_num_threads())
+        return real_picks(*args, **kwargs)
+
+    monkeypatch.setattr(score, "match_chunks", match_spy)
+    monkeypatch.setattr(score, "agent_picks", picks_spy)
+    before = torch.get_num_threads()
+    score_split(
+        "development",
+        world["corpus"],
+        world["agents"],
+        world["translator_listener"],
+        world["translator_vocabulary"],
+        world["scoring_listener"],
+        world["scoring_vocabulary"],
+        world["translator"],
+        "f" * 64,
+        MODEL,
+        settings=replace(SETTINGS, compute_threads=3),
+    )
+    assert counts and set(counts) == {3}
+    assert torch.get_num_threads() == before
 
 
 def by_what(records):

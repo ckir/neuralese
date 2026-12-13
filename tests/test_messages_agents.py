@@ -250,7 +250,7 @@ def test_agent_training_runs_at_the_pinned_thread_count(synthetic, monkeypatch):
 
     monkeypatch.setattr(torch.nn.functional, "cross_entropy", spy)
     before = torch.get_num_threads()
-    train_agents(synthetic["train"], seed=0, settings=dataclasses.replace(SETTINGS, train_threads=3))
+    train_agents(synthetic["train"], seed=0, settings=dataclasses.replace(SETTINGS, compute_threads=3))
     assert seen and set(seen) == {3}
     assert torch.get_num_threads() == before
 
@@ -262,5 +262,5 @@ def test_agent_training_restores_the_thread_count_on_an_error(synthetic, monkeyp
     monkeypatch.setattr(torch.nn.functional, "cross_entropy", failing)
     before = torch.get_num_threads()
     with pytest.raises(RuntimeError, match="boom"):
-        train_agents(synthetic["train"], seed=0, settings=dataclasses.replace(SETTINGS, train_threads=3))
+        train_agents(synthetic["train"], seed=0, settings=dataclasses.replace(SETTINGS, compute_threads=3))
     assert torch.get_num_threads() == before

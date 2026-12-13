@@ -25,7 +25,7 @@ import torch
 from neuralese.messages import commands
 from neuralese.messages.agents import AgentListener, Speaker, load_agents
 from neuralese.messages.baselines import direct, direct_pool, human_reference
-from neuralese.messages.contexts import round_contexts, single_thread
+from neuralese.messages.contexts import round_contexts, single_thread, torch_threads
 from neuralese.messages.corpus import Corpus, Round, build_inventory, half_of, load_corpus, split_rounds
 from neuralese.messages.items import agent_picks, item_scores
 from neuralese.messages.listener import HumanListener, Vocabulary, load_listener
@@ -144,156 +144,157 @@ def diagnose(
     listener ("scoring") or the translator's ("translator_listener"), by far/split/close/all; `translator`,
     `direct_both` and `human` under the scoring listener are exactly what `score_split` records.
     """
-    seeds = tuple(sorted(agents))
-    if seeds != tuple(settings.agent_seeds):
-        raise ValueError(f"diagnostics need the agents of seeds {list(settings.agent_seeds)}, got {list(seeds)}")
-    _check_vocabulary(translator_listener, translator_vocabulary)
-    _check_vocabulary(scoring_listener, scoring_vocabulary)
-    floor = settings.probability_floor
-    rounds = split_rounds(corpus, "development")
-    half_a = split_rounds(corpus, "train", half="A")
-    inventory = list(translator["inventory"])
-    cutoffs = translator["cutoffs"]
-    direct_k = translator["direct_k"]
-    longest = build_inventory(half_a, min(settings.inventory_grid))
-    if not inventory or inventory != longest[: len(inventory)]:
-        raise ValueError("the translator's inventory is not a prefix of the half-A inventory at the smallest T")
-    rows_of = condition_rows(rounds)
-    for condition, rows in rows_of.items():
-        if len(rows) < 2:
-            raise ValueError(f"diagnostics need at least two development rounds in {condition}, found {len(rows)}")
-    everything = {**rows_of, "all": torch.arange(len(rounds))}
+    with torch_threads(settings.compute_threads):
+        seeds = tuple(sorted(agents))
+        if seeds != tuple(settings.agent_seeds):
+            raise ValueError(f"diagnostics need the agents of seeds {list(settings.agent_seeds)}, got {list(seeds)}")
+        _check_vocabulary(translator_listener, translator_vocabulary)
+        _check_vocabulary(scoring_listener, scoring_vocabulary)
+        floor = settings.probability_floor
+        rounds = split_rounds(corpus, "development")
+        half_a = split_rounds(corpus, "train", half="A")
+        inventory = list(translator["inventory"])
+        cutoffs = translator["cutoffs"]
+        direct_k = translator["direct_k"]
+        longest = build_inventory(half_a, min(settings.inventory_grid))
+        if not inventory or inventory != longest[: len(inventory)]:
+            raise ValueError("the translator's inventory is not a prefix of the half-A inventory at the smallest T")
+        rows_of = condition_rows(rounds)
+        for condition, rows in rows_of.items():
+            if len(rows) < 2:
+                raise ValueError(f"diagnostics need at least two development rounds in {condition}, found {len(rows)}")
+        everything = {**rows_of, "all": torch.arange(len(rounds))}
 
-    _progress(f"contexts for {len(rounds)} development rounds")
-    with single_thread():
-        translate_contexts = [round_contexts(r, "translate", settings=settings) for r in rounds]
-        transfer_contexts = [round_contexts(r, "transfer", settings=settings) for r in rounds]
-    colours = torch.tensor([[context.colours for context in row] for row in translate_contexts])
+        _progress(f"contexts for {len(rounds)} development rounds")
+        with single_thread():
+            translate_contexts = [round_contexts(r, "translate", settings=settings) for r in rounds]
+            transfer_contexts = [round_contexts(r, "transfer", settings=settings) for r in rounds]
+        colours = torch.tensor([[context.colours for context in row] for row in translate_contexts])
 
-    _progress("vectors and agent picks")
-    vectors = {seed: seed_vectors(agents[seed][0], rounds, seed, rows_of) for seed in seeds}
-    picks = {seed: agent_picks(agents[seed][1], vectors[seed]["real"], transfer_contexts) for seed in seeds}
+        _progress("vectors and agent picks")
+        vectors = {seed: seed_vectors(agents[seed][0], rounds, seed, rows_of) for seed in seeds}
+        picks = {seed: agent_picks(agents[seed][1], vectors[seed]["real"], transfer_contexts) for seed in seeds}
 
-    english: dict[str, dict[int, list[str | None]]] = {name: {} for name in ENGLISHES}
-    round_cutoff = torch.tensor([cutoffs[r.condition] for r in rounds], dtype=torch.float64)
-    sizes = {"inventory": len(inventory)}
-    matched = {}
-    for name, listener in (("translator", translator_listener), ("scoring", scoring_listener)):
-        _progress(f"belief matching with the {name} listener")
-        best, chosen = match_chunks(listener, listener.encode_text(longest), agents, vectors, colours, sizes, floor=floor)
-        matched[name] = (best["inventory"], chosen["inventory"])
-    best, chosen = matched["translator"]
-    declined_real = {seed: best[seed]["real"].to(torch.float64) > round_cutoff for seed in seeds}
-    for seed in seeds:
-        indices = chosen[seed]["real"].tolist()
-        english["translator_no_decline"][seed] = [inventory[i] for i in indices]
-        english["translator"][seed] = [
-            None if no else inventory[i] for no, i in zip(declined_real[seed].tolist(), indices)
-        ]
-        english["translator_matched_by_scoring_listener"][seed] = [
-            inventory[i] for i in matched["scoring"][1][seed]["real"].tolist()
-        ]
-        english["human"][seed] = human_reference(rounds)
-
-    pools = pool_rounds(corpus)
-    for seed in seeds:
-        for name, pool_of in pools.items():
-            pool = direct_pool(pool_of, agents[seed][0])
-            english[name][seed] = direct(pool, vectors[seed]["real"], direct_k)
-
-    _progress("scoring every English with both listeners")
-    listeners = {"scoring": (scoring_listener, scoring_vocabulary), "translator_listener": (translator_listener, translator_vocabulary)}
-    items: dict[str, dict[str, dict[str, torch.Tensor]]] = {}  # [listener][english][measure]: [seeds, rounds]
-    for which, (listener, vocabulary) in listeners.items():
-        items[which] = {}
-        for name in ENGLISHES:
-            scored = [
-                item_scores(english[name][seed], picks[seed], transfer_contexts, listener, vocabulary) for seed in seeds
+        english: dict[str, dict[int, list[str | None]]] = {name: {} for name in ENGLISHES}
+        round_cutoff = torch.tensor([cutoffs[r.condition] for r in rounds], dtype=torch.float64)
+        sizes = {"inventory": len(inventory)}
+        matched = {}
+        for name, listener in (("translator", translator_listener), ("scoring", scoring_listener)):
+            _progress(f"belief matching with the {name} listener")
+            best, chosen = match_chunks(listener, listener.encode_text(longest), agents, vectors, colours, sizes, floor=floor)
+            matched[name] = (best["inventory"], chosen["inventory"])
+        best, chosen = matched["translator"]
+        declined_real = {seed: best[seed]["real"].to(torch.float64) > round_cutoff for seed in seeds}
+        for seed in seeds:
+            indices = chosen[seed]["real"].tolist()
+            english["translator_no_decline"][seed] = [inventory[i] for i in indices]
+            english["translator"][seed] = [
+                None if no else inventory[i] for no, i in zip(declined_real[seed].tolist(), indices)
             ]
-            items[which][name] = {measure: torch.stack([part[measure] for part in scored]) for measure in MEASURES}
+            english["translator_matched_by_scoring_listener"][seed] = [
+                inventory[i] for i in matched["scoring"][1][seed]["real"].tolist()
+            ]
+            english["human"][seed] = human_reference(rounds)
 
-    scores = {
-        which: {
+        pools = pool_rounds(corpus)
+        for seed in seeds:
+            for name, pool_of in pools.items():
+                pool = direct_pool(pool_of, agents[seed][0])
+                english[name][seed] = direct(pool, vectors[seed]["real"], direct_k)
+
+        _progress("scoring every English with both listeners")
+        listeners = {"scoring": (scoring_listener, scoring_vocabulary), "translator_listener": (translator_listener, translator_vocabulary)}
+        items: dict[str, dict[str, dict[str, torch.Tensor]]] = {}  # [listener][english][measure]: [seeds, rounds]
+        for which, (listener, vocabulary) in listeners.items():
+            items[which] = {}
+            for name in ENGLISHES:
+                scored = [
+                    item_scores(english[name][seed], picks[seed], transfer_contexts, listener, vocabulary) for seed in seeds
+                ]
+                items[which][name] = {measure: torch.stack([part[measure] for part in scored]) for measure in MEASURES}
+
+        scores = {
+            which: {
+                name: {
+                    measure: {condition: _mean(items[which][name][measure], everything[condition]) for condition in RECORD_CONDITIONS}
+                    for measure in MEASURES
+                }
+                for name in ENGLISHES
+            }
+            for which in LISTENERS
+        }
+
+        _progress("comparisons")
+        comparisons = {}
+        for first, second in COMPARED:
+            key = f"{first} vs {second}"
+            comparisons[key] = {
+                measure: {
+                    condition: _compare(
+                        key, items["scoring"][first][measure], items["scoring"][second][measure], everything[condition]
+                    )
+                    for condition in COMPARED_CONDITIONS
+                }
+                for measure in MEASURES
+            }
+
+        declined = torch.stack([declined_real[seed] for seed in seeds])  # [seeds, rounds]
+        outcome = {}
+        for condition in RECORD_CONDITIONS:
+            in_condition = torch.zeros(len(rounds), dtype=torch.bool)
+            in_condition[everything[condition]] = True
+            in_condition = in_condition.expand_as(declined)
+            outcome[condition] = {}
+            for group, mask in (("accepted", in_condition & ~declined), ("declined", in_condition & declined)):
+                outcome[condition][group] = {
+                    "pairs": int(mask.sum()),
+                    **{
+                        name: {
+                            measure: _masked_mean(items["scoring"][name][measure], mask) for measure in MEASURES
+                        }
+                        for name in BREAKDOWN_ENGLISHES
+                    },
+                }
+
+        gap = {
             name: {
-                measure: {condition: _mean(items[which][name][measure], everything[condition]) for condition in RECORD_CONDITIONS}
+                measure: {
+                    condition: scores["translator_listener"][name][measure][condition] - scores["scoring"][name][measure][condition]
+                    for condition in RECORD_CONDITIONS
+                }
                 for measure in MEASURES
             }
             for name in ENGLISHES
         }
-        for which in LISTENERS
-    }
 
-    _progress("comparisons")
-    comparisons = {}
-    for first, second in COMPARED:
-        key = f"{first} vs {second}"
-        comparisons[key] = {
-            measure: {
-                condition: _compare(
-                    key, items["scoring"][first][measure], items["scoring"][second][measure], everything[condition]
-                )
-                for condition in COMPARED_CONDITIONS
-            }
-            for measure in MEASURES
-        }
-
-    declined = torch.stack([declined_real[seed] for seed in seeds])  # [seeds, rounds]
-    outcome = {}
-    for condition in RECORD_CONDITIONS:
-        in_condition = torch.zeros(len(rounds), dtype=torch.bool)
-        in_condition[everything[condition]] = True
-        in_condition = in_condition.expand_as(declined)
-        outcome[condition] = {}
-        for group, mask in (("accepted", in_condition & ~declined), ("declined", in_condition & declined)):
-            outcome[condition][group] = {
-                "pairs": int(mask.sum()),
-                **{
-                    name: {
-                        measure: _masked_mean(items["scoring"][name][measure], mask) for measure in MEASURES
-                    }
-                    for name in BREAKDOWN_ENGLISHES
-                },
+        words = set(scoring_vocabulary.words)
+        known = set(inventory)
+        vocabulary_share = {}
+        for name in ENGLISHES:
+            texts = [text for seed in seeds for text in english[name][seed] if text is not None]
+            vocabulary_share[name] = {
+                "descriptions": len(texts),
+                "outside_scoring_vocabulary": sum(any(w not in words for w in t.split()) for t in texts) / len(texts) if texts else None,
+                "inside_inventory": sum(t in known for t in texts) / len(texts) if texts else None,
             }
 
-    gap = {
-        name: {
-            measure: {
-                condition: scores["translator_listener"][name][measure][condition] - scores["scoring"][name][measure][condition]
-                for condition in RECORD_CONDITIONS
-            }
-            for measure in MEASURES
+        return {
+            "label": LABEL,
+            "seeds": list(seeds),
+            "direct_k": direct_k,
+            "inventory_size": len(inventory),
+            "development_rounds": {**{c: len(rows_of[c]) for c in CONDITIONS}, "all": len(rounds)},
+            "pools": {name: _pool_sizes(pool_of) for name, pool_of in pools.items()},
+            "declined_share": {
+                condition: float(declined[:, rows_of[condition]].to(torch.float64).mean()) for condition in CONDITIONS
+            },
+            "scores": scores,
+            "comparisons": comparisons,
+            "accepted_declined": outcome,
+            "listener_gap": gap,
+            "vocabulary": vocabulary_share,
+            "englishes": english,
         }
-        for name in ENGLISHES
-    }
-
-    words = set(scoring_vocabulary.words)
-    known = set(inventory)
-    vocabulary_share = {}
-    for name in ENGLISHES:
-        texts = [text for seed in seeds for text in english[name][seed] if text is not None]
-        vocabulary_share[name] = {
-            "descriptions": len(texts),
-            "outside_scoring_vocabulary": sum(any(w not in words for w in t.split()) for t in texts) / len(texts) if texts else None,
-            "inside_inventory": sum(t in known for t in texts) / len(texts) if texts else None,
-        }
-
-    return {
-        "label": LABEL,
-        "seeds": list(seeds),
-        "direct_k": direct_k,
-        "inventory_size": len(inventory),
-        "development_rounds": {**{c: len(rows_of[c]) for c in CONDITIONS}, "all": len(rounds)},
-        "pools": {name: _pool_sizes(pool_of) for name, pool_of in pools.items()},
-        "declined_share": {
-            condition: float(declined[:, rows_of[condition]].to(torch.float64).mean()) for condition in CONDITIONS
-        },
-        "scores": scores,
-        "comparisons": comparisons,
-        "accepted_declined": outcome,
-        "listener_gap": gap,
-        "vocabulary": vocabulary_share,
-        "englishes": english,
-    }
 
 
 # --- the report ----------------------------------------------------------------------------------------
@@ -386,6 +387,9 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(args.out) if args.out else None
     if out is not None and out.resolve().is_relative_to(root.resolve()):
         print(f"{out} is under {root}: the diagnostics write nothing there. Give --out a path elsewhere.", file=sys.stderr)
+        return 2
+    if out is not None and not out.parent.is_dir():
+        print(f"{out.parent} does not exist: create it or give --out another path.", file=sys.stderr)
         return 2
     try:
         settings = commands.current_settings()

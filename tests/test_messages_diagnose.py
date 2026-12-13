@@ -215,6 +215,31 @@ def test_first_line_says_not_deciding(stored_root, capsys):
     assert any("pools" in line for line in lines)
 
 
+def test_diagnose_runs_at_the_pinned_thread_count(stored_root, monkeypatch):
+    monkeypatch.setattr(commands, "current_settings", lambda: dataclasses.replace(SETTINGS, compute_threads=3))
+    counts = []
+    real = diagnose_script.match_chunks
+
+    def spy(*args, **kwargs):
+        counts.append(torch.get_num_threads())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(diagnose_script, "match_chunks", spy)
+    before = torch.get_num_threads()
+    assert diagnose_script.main(["--root", str(stored_root)]) == 0
+    assert counts and set(counts) == {3}
+    assert torch.get_num_threads() == before
+
+
+def test_a_missing_out_folder_is_refused_before_any_work(stored_root, tmp_path, capsys, monkeypatch):
+    def ran(*args, **kwargs):
+        raise AssertionError("ran")
+
+    monkeypatch.setattr(diagnose_script, "diagnose", ran)
+    assert diagnose_script.main(["--root", str(stored_root), "--out", str(tmp_path / "missing" / "d.json")]) == 2
+    assert "does not exist" in capsys.readouterr().err
+
+
 def test_diagnose_writes_nothing_under_the_root(stored_root, tmp_path, capsys):
     before = listing(stored_root)
     out = tmp_path / "elsewhere" / "diagnose.json"

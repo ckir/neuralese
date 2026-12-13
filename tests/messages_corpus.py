@@ -41,7 +41,7 @@ def tiny_settings() -> Settings:
         transfer_contexts=3,
         inventory_grid=(1, 2),
         k_grid=(1, 3),
-        train_threads=1,
+        compute_threads=1,
     )
 
 
