@@ -45,9 +45,7 @@ def seed_figure(per_seed_scores: Sequence[float], *, deterministic: bool = False
     return float(max(per_seed_scores) - min(per_seed_scores))
 
 
-def item_figure(
-    a: Sequence[float], b: Sequence[float], *, resamples: int = 2000, seed: int = 0
-) -> float:
+def item_figure(a: Sequence[float], b: Sequence[float], *, resamples: int = 2000, seed: int = 0) -> float:
     """Half-width of the 95% percentile interval of mean(a - b), paired bootstrap over items."""
     diffs = _paired(a, b)
     generator = torch.Generator().manual_seed(seed)
@@ -72,7 +70,7 @@ def compare(
     """Compare translator scores `a` with another's `b`, item for item, under `rule`."""
     if rule not in _RULES:
         raise ValueError(f"rule must be one of {_RULES}, got {rule!r}")
-    diffs = _paired(a, b)
+    _paired(a, b)
     translator = float(torch.tensor(list(a), dtype=torch.float64).mean())
     other = float(torch.tensor(list(b), dtype=torch.float64).mean())
     margin = translator - other

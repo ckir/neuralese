@@ -147,10 +147,12 @@ def test_agent_training_is_deterministic_for_a_seed(synthetic):
     first = train_agents(synthetic["train"], seed=4, settings=SETTINGS)
     second = train_agents(synthetic["train"], seed=4, settings=SETTINGS)
     other = train_agents(synthetic["train"], seed=5, settings=SETTINGS)
-    for one, two in zip(first, second):
+    for one, two in zip(first, second, strict=True):
         for name, value in one.state_dict().items():
             assert torch.equal(value, two.state_dict()[name])
-    assert not torch.equal(first[0].state_dict()["colour_encoder.0.weight"], other[0].state_dict()["colour_encoder.0.weight"])
+    assert not torch.equal(
+        first[0].state_dict()["colour_encoder.0.weight"], other[0].state_dict()["colour_encoder.0.weight"]
+    )
 
 
 def test_trained_agents_are_in_eval_mode(trained):
@@ -238,7 +240,7 @@ def test_training_sends_the_message_through_the_noisy_channel(synthetic, monkeyp
     monkeypatch.setattr(agents.torch, "randn_like", lambda tensor: torch.ones_like(tensor))  # the noise is exactly +1
     train_agents(synthetic["train"], seed=0, settings=SETTINGS)
     assert sent and len(sent) == len(heard)
-    for message, received in zip(sent, heard):
+    for message, received in zip(sent, heard, strict=True):
         assert torch.allclose(received, message + SETTINGS.channel_noise)
 
 

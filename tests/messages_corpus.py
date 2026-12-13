@@ -64,7 +64,7 @@ def _row(game: str, number: int, condition: str, colours: list, outcome: str, ti
     row = {name: "0" for name in COLUMNS}
     row.update(gameid=game, roundNum=str(number), condition=condition, outcome=outcome, role=role)
     row.update(msgTime=repr(float(time)), contents=contents, workerid_uniq="201", source="human")
-    for prefix, (status, (hue, saturation, lightness)) in zip(("click", "alt1", "alt2"), colours):
+    for prefix, (status, (hue, saturation, lightness)) in zip(("click", "alt1", "alt2"), colours, strict=True):
         row[f"{prefix}Status"] = status
         row[f"{prefix}ColH"], row[f"{prefix}ColS"], row[f"{prefix}ColL"] = str(hue), str(saturation), str(lightness)
     return [row[name] for name in COLUMNS]

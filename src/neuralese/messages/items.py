@@ -7,7 +7,11 @@ picks are equal, and the English hits the target when the human pick is the cont
 value is the mean over its contexts; a declined vector (English None) scores 0 on both measures.
 """
 
+from collections.abc import Sequence
+from typing import cast
+
 import torch
+from torch import nn
 
 from neuralese.messages.agents import AgentListener, Speaker
 from neuralese.messages.contexts import Context, shuffled
@@ -33,11 +37,12 @@ def speaker_messages(speaker: Speaker, rounds: list[Round]) -> torch.Tensor:
 
     The speaker sees the round's colours in the keyed order of `speaker:{game}:{number}`, never the corpus slot order.
     """
-    width = speaker.head[-1].out_features
+    width = cast(nn.Linear, speaker.head[-1]).out_features
     parts = [torch.zeros(0, width)]
     for start in range(0, len(rounds), _BATCH):
         heard = [
-            shuffled(Context(r.colours, r.target), f"speaker:{r.game}:{r.number}") for r in rounds[start : start + _BATCH]
+            shuffled(Context(r.colours, r.target), f"speaker:{r.game}:{r.number}")
+            for r in rounds[start : start + _BATCH]
         ]
         parts.append(speaker(torch.tensor([c.colours for c in heard]), torch.tensor([c.target for c in heard])))
     return torch.cat(parts)
@@ -63,7 +68,7 @@ def agent_picks(agent_listener: AgentListener, messages: torch.Tensor, contexts:
 
 @torch.inference_mode()
 def item_scores(
-    english: list[str | None],
+    english: Sequence[str | None],
     agent_pick: torch.Tensor,
     contexts: list[list[Context]],
     listener: HumanListener,
@@ -86,10 +91,10 @@ def item_scores(
     if agent_pick.shape[1] != colours.shape[1]:
         raise ValueError(f"{agent_pick.shape[1]} agent picks per item but {colours.shape[1]} contexts per item")
     answers = torch.tensor([[context.target for context in contexts[i]] for i in kept])
-    unique = sorted({english[i] for i in kept})
+    unique = sorted({cast(str, english[i]) for i in kept})
     text = listener.encode_text(unique)
     row_of = {description: row for row, description in enumerate(unique)}
-    rows = torch.tensor([row_of[english[i]] for i in kept])
+    rows = torch.tensor([row_of[cast(str, english[i])] for i in kept])
     picked = agent_pick[torch.tensor(kept)]
     for start in range(0, len(kept), _BATCH):
         part = slice(start, start + _BATCH)

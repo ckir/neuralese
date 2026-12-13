@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import uuid
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -122,7 +123,9 @@ def make_verdict(
                 f"declines {declined_share[condition]:.1%} of real messages on {condition} (limit {decline_limit:.1%})"
             )
     averages = [by_what.get(f"messages/transfer/{measure}/all") for measure in MEASURES]
-    if any(not record.verdict for record in deciding) and any(record is not None and record.verdict for record in averages):
+    if any(not record.verdict for record in deciding) and any(
+        record is not None and record.verdict for record in averages
+    ):
         failures.append("passes on the average of all conditions, which does not count")
     return MessagesVerdict(
         split=split,
@@ -247,8 +250,13 @@ def score_split(
         declined = {
             kind: torch.stack([best[seed][kind].to(torch.float64) > round_cutoff for seed in seeds]) for kind in KINDS
         }  # [seeds, rounds]
-        english: dict[str, dict[int, list[str | None]]] = {
-            "real": {}, "random_direction": {}, "unrelated": {}, "random": {}, "direct": {}, "human": {},
+        english: dict[str, dict[int, Sequence[str | None]]] = {
+            "real": {},
+            "random_direction": {},
+            "unrelated": {},
+            "random": {},
+            "direct": {},
+            "human": {},
         }
         random_english = random_descriptions(rounds, inventory)
         human_english = human_reference(rounds)
@@ -256,7 +264,7 @@ def score_split(
             for kind in KINDS:
                 english[kind][seed] = [
                     None if no else inventory[index]
-                    for no, index in zip(declined[kind][row].tolist(), chosen[seed][kind].tolist())
+                    for no, index in zip(declined[kind][row].tolist(), chosen[seed][kind].tolist(), strict=True)
                 ]
             english["random"][seed] = random_english
             english["human"][seed] = human_english
@@ -269,10 +277,14 @@ def score_split(
             items[place] = {}
             for source in english:
                 scored = [
-                    item_scores(english[source][seed], picks[place][seed], contexts[place], scoring_listener, scoring_vocabulary)
+                    item_scores(
+                        english[source][seed], picks[place][seed], contexts[place], scoring_listener, scoring_vocabulary
+                    )
                     for seed in seeds
                 ]
-                items[place][source] = {measure: torch.stack([part[measure] for part in scored]) for measure in MEASURES}
+                items[place][source] = {
+                    measure: torch.stack([part[measure] for part in scored]) for measure in MEASURES
+                }
         success = {
             place: torch.stack([(picks[place][seed] == answers[place]).to(torch.float64).mean(dim=1) for seed in seeds])
             for place in PLACES

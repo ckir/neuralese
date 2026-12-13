@@ -156,6 +156,7 @@ def filter_questions(
     alive = [q for q, gone in zip(alive, stated, strict=True) if not gone]
 
     if clean_names:
+
         def answer_stated(q: Question) -> bool:
             return bool(names_in_text([q.answer], q.prompt)) or not names_of[q.uid].answers
 
@@ -212,9 +213,18 @@ def filter_pairs(
     alive = list(pairs)
     names = clean_names_of if clean_names else list
     rules = (
-        ("common_first_word", lambda a, b: _first_word(a) in COMMON_FIRST_WORDS or _first_word(b) in COMMON_FIRST_WORDS),
-        ("same_fact_token", lambda a, b: bool(first_tokens(lm, names(fact_names(a))) & first_tokens(lm, names(fact_names(b))))),
-        ("same_answer_token", lambda a, b: bool(first_tokens(lm, names(a.answer_aliases)) & first_tokens(lm, names(b.answer_aliases)))),
+        (
+            "common_first_word",
+            lambda a, b: _first_word(a) in COMMON_FIRST_WORDS or _first_word(b) in COMMON_FIRST_WORDS,
+        ),
+        (
+            "same_fact_token",
+            lambda a, b: bool(first_tokens(lm, names(fact_names(a))) & first_tokens(lm, names(fact_names(b)))),
+        ),
+        (
+            "same_answer_token",
+            lambda a, b: bool(first_tokens(lm, names(a.answer_aliases)) & first_tokens(lm, names(b.answer_aliases))),
+        ),
     )
     for name, removes in rules:
         flags = [removes(*pair) for pair in alive]

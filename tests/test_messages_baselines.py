@@ -17,14 +17,14 @@ from neuralese.messages.baselines import (
     neighbours,
     random_descriptions,
 )
-from neuralese.messages.contexts import Context, key_generator
+from neuralese.messages.contexts import key_generator
 from neuralese.messages.corpus import Round, half_of
 from neuralese.messages.items import speaker_messages
 from neuralese.messages.listener import HumanListener, Vocabulary
 from neuralese.messages.translate import calibrate, choose_direct_k
 from neuralese.scoring.splits import split_of
 from tests.messages_corpus import tiny_settings
-from tests.test_messages_translate import CONDITIONS, hand_rounds, stub_contexts
+from tests.test_messages_translate import hand_rounds, stub_contexts
 
 SETTINGS = tiny_settings()
 
@@ -42,7 +42,7 @@ def test_random_descriptions_are_keyed_and_from_the_inventory():
     rounds = [make_round(f"g{n % 4}", n, "x") for n in range(40)]
     drawn = random_descriptions(rounds, inventory)
     assert len(drawn) == len(rounds) and all(text in inventory for text in drawn)
-    for round_, text in zip(rounds, drawn):
+    for round_, text in zip(rounds, drawn, strict=True):
         generator = key_generator(f"random:{round_.game}:{round_.number}")
         assert text == inventory[int(torch.randint(len(inventory), (1,), generator=generator))]
     assert len(set(drawn)) > 1  # not one description for every round
@@ -56,7 +56,10 @@ def test_random_descriptions_are_keyed_and_from_the_inventory():
 def test_random_descriptions_need_an_inventory():
     with pytest.raises(ValueError, match="inventory"):
         random_descriptions([make_round("g", 1, "x")], [])
-    assert list(inspect.signature(random_descriptions).parameters) == ["rounds", "inventory"]  # no seed: same for every seed
+    assert list(inspect.signature(random_descriptions).parameters) == [
+        "rounds",
+        "inventory",
+    ]  # no seed: same for every seed
 
 
 # --- direct --------------------------------------------------------------------------------------------------
@@ -104,7 +107,10 @@ def test_direct_votes_and_tie_breaks():
 
 def reference_vote(pool: DirectPool, query: torch.Tensor, k: int) -> str:
     """The rule written plainly: most votes, then the best neighbour's similarity, then alphabetical."""
-    unit = lambda v: v / v.norm().clamp_min(1e-12)
+
+    def unit(v):
+        return v / v.norm().clamp_min(1e-12)
+
     similarity = [float(unit(v) @ unit(query)) for v in pool.vectors]
     order = sorted(range(len(similarity)), key=lambda i: (-similarity[i], i))[:k]
     votes, best = Counter(), {}
@@ -261,7 +267,11 @@ def test_direct_k_is_chosen_with_the_translator_listener(monkeypatch):
     listener = HumanListener(vocabulary, settings)
     agents = {seed: (Speaker(settings), AgentListener(settings)) for seed in (0, 1)}
     # the direct baseline's English is "k<k>" for every round; its designed scores make k = 3 best
-    designed = {"k1": (0.2, 0.9), "k3": (0.7, 0.6), "k5": (0.55, 0.65)}  # (agree, target) in split and close; far is high
+    designed = {
+        "k1": (0.2, 0.9),
+        "k3": (0.7, 0.6),
+        "k5": (0.55, 0.65),
+    }  # (agree, target) in split and close; far is high
     listeners, picks_seen = [], []
     real_scores = translate.item_scores
 
@@ -291,8 +301,8 @@ def test_direct_k_is_chosen_with_the_translator_listener(monkeypatch):
 
 
 def test_calibrate_builds_the_direct_pool_from_both_halves(tmp_path, monkeypatch):
-    from neuralese.messages.corpus import load_corpus, split_rounds
     from neuralese.messages.agents import train_agents
+    from neuralese.messages.corpus import load_corpus, split_rounds
     from neuralese.messages.listener import train_listener
     from tests.messages_corpus import write_corpus
 

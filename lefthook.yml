@@ -1,0 +1,25 @@
+# The git pre-commit hook. Install once with `just setup` (or `lefthook install`).
+#
+# A commit is what is staged, not what is on disk. So the checks that read files run inside a temporary copy
+# of the staged index made by scripts/in-snapshot.sh: unstaged edits, a partial `git add -p` and untracked
+# files cannot change their result. ruff checks the whole copy, not lefthook's {staged_files}, which drops a
+# staged file that is no longer on disk (lefthook v2.1.17 internal/git/wrapper/utils.go:68,84).
+#
+# pre-commit stays around a second. Type checking and the tests are not hooks: they run in `just check` and
+# CI (ci.yml), which checks the pushed commit and is the authority. The hook calls the tools in .venv
+# (`just setup`), checks they match the staged uv.lock, and never syncs or rewrites uv.lock. To commit past it: `git commit --no-verify`.
+
+pre-commit:
+  parallel: true
+  commands:
+    # No glob on the ruff commands: besides .py files, pyproject.toml, uv.lock (the ruff version), .gitignore,
+    # ruff.toml and .python-version can each change what ruff reports, so ruff checks every commit.
+    ruff-check:
+      run: bash scripts/in-snapshot.sh ruff check
+    ruff-format:
+      run: bash scripts/in-snapshot.sh ruff format --check
+    secrets:
+      run: gitleaks git --staged --no-banner --redact --verbose .
+    lock:
+      glob: "{pyproject.toml,uv.lock}"
+      run: bash scripts/in-snapshot.sh uv lock --check

@@ -13,18 +13,17 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 import torch
 
 from neuralese import pins, stage0
 from neuralese.stage0 import PhaseLog, count, measure
-from tests.test_stage0 import (  # noqa: F401  (offline and novel are shared fixtures)
+from tests.conftest import novel_questions
+from tests.test_stage0 import (
     PROMPTS,
     kept_file,
-    novel,
-    novel_questions,
-    offline,
     pair_argv,
     read,
     run,
@@ -94,7 +93,7 @@ def test_count_of_no_questions_has_survival_rate_zero(tiny_lm, tmp_path):
 class FixedSecondsLog(PhaseLog):
     """A phase log whose phases took exactly the seconds given."""
 
-    TOOK = {"filter": 0.12345, "pair": 0.00004}
+    TOOK: ClassVar[dict[str, float]] = {"filter": 0.12345, "pair": 0.00004}
 
     def seconds(self, name):
         return self.TOOK[name]
@@ -175,7 +174,10 @@ def test_count_command_fetches_the_pinned_question_file_and_downloads_the_named_
 
 
 def test_pair_command_fetches_the_pinned_question_file_and_downloads_the_named_model(novel, tmp_path, capsys):
-    files = [kept_file(tmp_path / "a.json", kept_uids=[0], shard="0/2"), kept_file(tmp_path / "b.json", kept_uids=[1], shard="1/2")]
+    files = [
+        kept_file(tmp_path / "a.json", kept_uids=[0], shard="0/2"),
+        kept_file(tmp_path / "b.json", kept_uids=[1], shard="1/2"),
+    ]
     assert run(capsys, *pair_argv(tmp_path / "p.json", *files))[0] == 0
     assert novel.fetch == [TWOHOP_FETCH]
     assert novel.download == ["pythia"]
@@ -184,7 +186,9 @@ def test_pair_command_fetches_the_pinned_question_file_and_downloads_the_named_m
 # --- the final test: a marker or an out file that appears while it runs ------------------------
 
 
-def test_final_test_whose_marker_appears_during_the_load_is_refused_like_an_earlier_one(offline, monkeypatch, tmp_path, capsys, tiny_lm):
+def test_final_test_whose_marker_appears_during_the_load_is_refused_like_an_earlier_one(
+    offline, monkeypatch, tmp_path, capsys, tiny_lm
+):
     marker = tmp_path / "cache" / "final-test-pythia.started"
 
     def load_while_another_run_claims_the_test(key, fmt, device="auto"):
@@ -197,12 +201,17 @@ def test_final_test_whose_marker_appears_during_the_load_is_refused_like_an_earl
     code, printed, err = run(capsys, *FINAL_ARGV, str(out))
     assert code == 1
     assert printed == ""
-    assert err == f"refusing to run the final test again: {marker} records an earlier final test of this model on this machine\n"
+    assert (
+        err
+        == f"refusing to run the final test again: {marker} records an earlier final test of this model on this machine\n"
+    )
     assert marker.read_text() == "{}"  # the other run's marker is not overwritten
     assert not out.exists()
 
 
-def test_final_test_whose_out_appears_while_it_runs_keeps_both_files_and_says_where_the_result_is(offline, monkeypatch, tmp_path, capsys, tiny_lm):
+def test_final_test_whose_out_appears_while_it_runs_keeps_both_files_and_says_where_the_result_is(
+    offline, monkeypatch, tmp_path, capsys, tiny_lm
+):
     out = tmp_path / "final.json"
 
     def load_while_someone_writes_out(key, fmt, device="auto"):
@@ -213,7 +222,9 @@ def test_final_test_whose_out_appears_while_it_runs_keeps_both_files_and_says_wh
     code, printed, err = run(capsys, *FINAL_ARGV, str(out))
     assert code == 1
     assert printed == ""  # the result is not printed: it is in the kept file
-    shown = re.fullmatch(re.escape(f"stage0 count: {out} appeared while the final test ran; the result is in ") + r"(.+)\n", err)
+    shown = re.fullmatch(
+        re.escape(f"stage0 count: {out} appeared while the final test ran; the result is in ") + r"(.+)\n", err
+    )
     assert shown is not None, err
     kept = Path(shown[1])
     assert kept.parent == tmp_path and kept.name.startswith("final.json.") and kept.name.endswith(".part")
@@ -259,11 +270,17 @@ def test_shard_results_are_read_as_utf_8_even_when_the_locale_is_not(tmp_path):
     result = read(kept_file(path, shard=None))
     result["model"] = "mödel"
     path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")  # the raw UTF-8 bytes of the o-umlaut
-    script = "import sys; from neuralese import stage0; print(ascii(stage0._read_shard_results([sys.argv[1]])[0]['model']))"
+    script = (
+        "import sys; from neuralese import stage0; print(ascii(stage0._read_shard_results([sys.argv[1]])[0]['model']))"
+    )
     # a C locale with UTF-8 mode off: what a plain open() would read the file as is ASCII
     env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
     done = subprocess.run(
-        [sys.executable, "-I", "-X", "utf8=0", "-c", script, str(path)], env=env, capture_output=True, text=True, check=False
+        [sys.executable, "-I", "-X", "utf8=0", "-c", script, str(path)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "'m\\xf6del'"

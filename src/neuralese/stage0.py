@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -74,7 +74,7 @@ class PhaseLog:
             os.fsync(handle.fileno())
 
     @contextmanager
-    def phase(self, name: str) -> Iterator[None]:
+    def phase(self, name: str) -> Generator[None]:
         """On entry writes the "start" line, on exit (even by an exception) the "end" line."""
         self._write({"phase": name, "event": "start", "rss_mb": _status_mb("VmRSS")})
         began = time.perf_counter()
@@ -275,7 +275,8 @@ def count(
         "sample": sample,
         "clean_names": bool(examples),
         "example_uids": {
-            category: [e.uid for e in chosen] for category, chosen in category_examples(examples_pool, shots=examples).items()
+            category: [e.uid for e in chosen]
+            for category, chosen in category_examples(examples_pool, shots=examples).items()
         }
         if examples
         else {},
@@ -401,7 +402,9 @@ def run_count(args: argparse.Namespace) -> int:
         return 2
     # once per model and machine: refused up front, before a log or a download; written only once the model has loaded
     marker = fetch.cache_dir() / f"final-test-{args.model}.started"
-    refusal = f"refusing to run the final test again: {marker} records an earlier final test of this model on this machine"
+    refusal = (
+        f"refusing to run the final test again: {marker} records an earlier final test of this model on this machine"
+    )
     if args.final_test and marker.exists():
         print(refusal, file=sys.stderr)
         return 1
@@ -446,7 +449,9 @@ def run_count(args: argparse.Namespace) -> int:
     try:
         _emit(result, out, exclusive=args.final_test)
     except FileExistsError as error:
-        print(f"stage0 count: {out} appeared while the final test ran; the result is in {error.filename}", file=sys.stderr)
+        print(
+            f"stage0 count: {out} appeared while the final test ran; the result is in {error.filename}", file=sys.stderr
+        )
         return 1
     return 0
 
@@ -454,7 +459,16 @@ def run_count(args: argparse.Namespace) -> int:
 # --- pair: merge the shards of a filter-only count -----------------------------------------------
 
 # What the shards' results must agree on for their questions to be pairable as one sample.
-_AGREED_FIELDS = ("model", "revision", "number_format", "seed", "examples", "sample", "example_uids", "questions_sha256")
+_AGREED_FIELDS = (
+    "model",
+    "revision",
+    "number_format",
+    "seed",
+    "examples",
+    "sample",
+    "example_uids",
+    "questions_sha256",
+)
 
 
 class PairInputError(Exception):
@@ -501,7 +515,9 @@ def _check_shard_set(shards: list) -> None:
             raise PairInputError(f"the shard {shard!r} appears more than once among the inputs")
     counts = sorted({parts for _, parts in parsed})
     if len(counts) > 1:
-        raise PairInputError(f"the inputs have different shard counts ({', '.join(shards)}): all must be shards of one K")
+        raise PairInputError(
+            f"the inputs have different shard counts ({', '.join(shards)}): all must be shards of one K"
+        )
     parts = counts[0]
     missing = [f"{index}/{parts}" for index in range(parts) if (index, parts) not in parsed]
     if missing:
@@ -543,7 +559,9 @@ def run_pair(args: argparse.Namespace) -> int:
         with log.phase("load"):
             lm = load_model(args.model, args.format, device=args.device)
         with log.phase("pair"):
-            pairs, pair_funnel = filter_pairs(lm, make_pairs([by_uid[uid] for uid in uids], seed=agreed["seed"]), clean_names=clean_names)
+            pairs, pair_funnel = filter_pairs(
+                lm, make_pairs([by_uid[uid] for uid in uids], seed=agreed["seed"]), clean_names=clean_names
+            )
     except Exception as error:
         print(f"stage0 pair failed in phase {log.failed_phase}: {_error_text(error)}", file=sys.stderr)
         return 1

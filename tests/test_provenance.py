@@ -13,15 +13,16 @@ from neuralese import provenance
 
 
 def _git(cwd: Path, *args: str) -> str:
-    environment = {
-        key: value for key, value in os.environ.items() if key not in ("GIT_DIR", "GIT_WORK_TREE")
-    }
+    environment = {key: value for key, value in os.environ.items() if key not in ("GIT_DIR", "GIT_WORK_TREE")}
     return subprocess.run(
         [
             "git",
-            "-c", "user.name=t",
-            "-c", "user.email=t@example.com",
-            "-c", "commit.gpgsign=false",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
             *args,
         ],
         cwd=cwd,
@@ -129,7 +130,9 @@ def test_sha256_file_reads_past_the_first_mebibyte(tmp_path):
 
 def _fake_subprocess(monkeypatch, run):
     """`neuralese.provenance` sees a subprocess module whose `run` is `run`."""
-    monkeypatch.setattr(provenance, "subprocess", types.SimpleNamespace(run=run, CalledProcessError=subprocess.CalledProcessError))
+    monkeypatch.setattr(
+        provenance, "subprocess", types.SimpleNamespace(run=run, CalledProcessError=subprocess.CalledProcessError)
+    )
 
 
 def test_code_version_is_unknown_when_git_is_missing(monkeypatch, tmp_path):
@@ -151,7 +154,11 @@ def test_code_version_is_unknown_when_git_status_fails(monkeypatch, tmp_path):
 
     _fake_subprocess(monkeypatch, run)
     assert provenance.code_version(tmp_path) == "unknown"
-    assert [command[0] for command in commands] == ["rev-parse", "rev-parse", "status"]  # the two lookups succeeded, status failed
+    assert [command[0] for command in commands] == [
+        "rev-parse",
+        "rev-parse",
+        "status",
+    ]  # the two lookups succeeded, status failed
 
 
 def test_library_versions_report_the_running_versions():

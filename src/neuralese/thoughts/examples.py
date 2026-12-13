@@ -82,7 +82,10 @@ def category_examples(pool: list[Question], *, shots: int = 3) -> dict[str, tupl
         )
         taken: list[Question] = []
         for q in candidates:
-            if any("://" in text for text in (q.prompt, q.step1_prompt, q.step2_prompt, q.answer, q.fact, *q.answer_aliases)):
+            if any(
+                "://" in text
+                for text in (q.prompt, q.step1_prompt, q.step2_prompt, q.answer, q.fact, *q.answer_aliases)
+            ):
                 continue  # a Wikidata blank-node URI is no example
             clashes = any(_shares_with(q, e) for e in taken)
             if not clashes:

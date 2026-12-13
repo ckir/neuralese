@@ -46,8 +46,21 @@ RECORD = Path(__file__).resolve().parent.parent / "docs/measurements/stage0-gpu/
 RESCUED_CATEGORIES = {"president-cntry-anthem": 32, "anthem-cntry-president": 26}
 NO_PREFIX_TODAY = {2560, 3155, 3380}
 EMPTY_ANSWERS_TODAY = {
-    155, 2948, 129451, 129484, 129485, 185704, 185705, 310906,
-    363742, 364239, 364242, 421931, 422196, 422444, 422699,
+    155,
+    2948,
+    129451,
+    129484,
+    129485,
+    185704,
+    185705,
+    310906,
+    363742,
+    364239,
+    364242,
+    421931,
+    422196,
+    422444,
+    422699,
 }
 KEPT_BUT_EMPTY = {129484, 129485, 185704, 185705}
 
@@ -123,7 +136,9 @@ def replay():
         return tops
 
     model_id, revision = pins.MODELS["qwen"]
-    lm = LoadedModel(model=_NoWeights(), tokenizer=tokenizer, model_id=model_id, revision=revision, number_format="float32")
+    lm = LoadedModel(
+        model=_NoWeights(), tokenizer=tokenizer, model_id=model_id, revision=revision, number_format="float32"
+    )
     asked: dict = {}
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(filters, "top_next_tokens", recorded_top)
@@ -161,7 +176,9 @@ def test_replay_names_the_cause_of_each_question_that_no_longer_reaches_the_mode
     assert {by_uid[uid].answer for uid in NO_PREFIX_TODAY} == {"Athens"}
     category = {by_uid[uid].category for uid in NO_PREFIX_TODAY}
     assert category == {"novel-author-birthcity"}
-    assert "Classical Athens" in {by_uid[uid].answer for uid in replay["record"]["example_uids"]["novel-author-birthcity"]}
+    assert "Classical Athens" in {
+        by_uid[uid].answer for uid in replay["record"]["example_uids"]["novel-author-birthcity"]
+    }
     for uid in EMPTY_ANSWERS_TODAY:
         names = filters.accepted_names(by_uid[uid], prefixes[uid].two_step)
         assert names.answers == () and names.facts != ()
@@ -179,7 +196,9 @@ def test_pairing_the_recorded_survivors_gives_the_recorded_pairs(replay):
         replay["lm"], make_pairs([by_uid[uid] for uid in record["kept_uids"]], seed=record["seed"]), clean_names=True
     )
     assert [[a.uid, b.uid] for a, b in pairs] == record["pair_uids"]
-    assert [(name, count) for name, count, _ in funnel.steps] == [(name, count) for name, count, _ in record["pair_funnel"]]
+    assert [(name, count) for name, count, _ in funnel.steps] == [
+        (name, count) for name, count, _ in record["pair_funnel"]
+    ]
 
 
 def test_stage3_drops_exactly_the_four_pairs_with_no_accepted_answer(replay):

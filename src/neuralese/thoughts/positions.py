@@ -36,9 +36,7 @@ def phrase_end(lm: LoadedModel, prompt: str, phrase: str) -> int:
     return ending[-1]
 
 
-def resolve_position(
-    lm: LoadedModel, prompt: str, *, index: int | None = None, phrase: str | None = None
-) -> int:
+def resolve_position(lm: LoadedModel, prompt: str, *, index: int | None = None, phrase: str | None = None) -> int:
     """A non-negative token position: the end of `phrase`, or `index` (may be negative), or the last token."""
     if index is not None and phrase is not None:
         raise PositionError("give an index or a phrase, not both")

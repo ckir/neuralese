@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 import torch
@@ -18,7 +19,7 @@ class Reader:
     hue, "sat" the one with the highest saturation."""
 
     vocabulary = Vocabulary(("hue", "sat"))
-    seen_modes: list[bool] = []
+    seen_modes: ClassVar[list[bool]] = []
 
     def encode_text(self, descriptions):
         self.seen_modes.append(torch.is_inference_mode_enabled())
@@ -56,7 +57,9 @@ def test_a_declined_item_scores_zero_even_when_it_would_have_matched():
 
 
 def test_item_scores_with_every_item_declined():
-    scores = item_scores([None, None], torch.zeros(2, 2, dtype=torch.long), [[FIRST, SECOND]] * 2, Reader(), Reader.vocabulary)
+    scores = item_scores(
+        [None, None], torch.zeros(2, 2, dtype=torch.long), [[FIRST, SECOND]] * 2, Reader(), Reader.vocabulary
+    )
     assert scores["agree"].tolist() == [0.0, 0.0] and scores["target"].tolist() == [0.0, 0.0]
 
 
@@ -69,7 +72,9 @@ def test_item_scores_run_in_inference_mode():
 
 def test_item_scores_rejects_misaligned_inputs():
     with pytest.raises(ValueError, match="2 descriptions"):
-        item_scores(["hue", "sat"], torch.zeros(3, 2, dtype=torch.long), [[FIRST, SECOND]] * 3, Reader(), Reader.vocabulary)
+        item_scores(
+            ["hue", "sat"], torch.zeros(3, 2, dtype=torch.long), [[FIRST, SECOND]] * 3, Reader(), Reader.vocabulary
+        )
 
 
 def test_item_scores_rejects_a_listener_with_another_vocabulary():
@@ -122,7 +127,7 @@ def test_speaker_messages_use_the_keyed_order_of_each_round():
     got = speaker_messages(speaker, rounds)
     assert got.shape == (3, SETTINGS.message_width)
     assert not got.requires_grad
-    for row, round_ in zip(got, rounds):
+    for row, round_ in zip(got, rounds, strict=True):
         heard = shuffled(Context(round_.colours, round_.target), f"speaker:{round_.game}:{round_.number}")
         with torch.no_grad():
             expected = speaker(torch.tensor([heard.colours]), torch.tensor([heard.target]))[0]
@@ -132,7 +137,7 @@ def test_speaker_messages_use_the_keyed_order_of_each_round():
 class OrderSpeaker:
     """A speaker whose message is its colours in the order it is shown, then the target index: order-sensitive."""
 
-    head = [None, SimpleNamespace(out_features=10)]
+    head: ClassVar[list] = [None, SimpleNamespace(out_features=10)]
 
     def __call__(self, colours, target):
         return torch.cat([colours.reshape(len(colours), 9).float(), target[:, None].float()], dim=1)
@@ -145,11 +150,14 @@ def test_speaker_messages_show_the_speaker_the_keyed_order_of_each_round_exactly
         Round("g2", 7, "close", ((10, 80, 50), (20, 80, 50), (30, 80, 50)), 0, 0, True, "x"),
     ]
     got = speaker_messages(OrderSpeaker(), rounds)
-    for row, round_ in zip(got, rounds):
+    for row, round_ in zip(got, rounds, strict=True):
         heard = shuffled(Context(round_.colours, round_.target), f"speaker:{round_.game}:{round_.number}")
         assert row[:9].tolist() == [float(v) for colour in heard.colours for v in colour]
         assert row[9].item() == heard.target
-    assert any(row[:9].tolist() != [float(v) for colour in r.colours for v in colour] for row, r in zip(got, rounds))  # not the corpus order
+    assert any(
+        row[:9].tolist() != [float(v) for colour in r.colours for v in colour]
+        for row, r in zip(got, rounds, strict=True)
+    )  # not the corpus order
 
 
 def test_speaker_messages_of_no_rounds_is_empty():

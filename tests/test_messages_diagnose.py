@@ -15,7 +15,8 @@ from neuralese.messages.items import speaker_messages
 from neuralese.messages.listener import save_listener
 from neuralese.messages.score import RECORD_CONDITIONS
 from neuralese.messages.translate import MEASURES, condition_rows, match_chunks, save_translator, seed_vectors
-from tests.test_messages_score import SETTINGS, by_what, run, world  # noqa: F401  (world is the shared fixture)
+from tests.conftest import SETTINGS
+from tests.test_messages_score import by_what, run
 
 SCRIPT = Path(__file__).resolve().parent.parent / "docs" / "measurements" / "stage2" / "diagnose.py"
 FIRST_LINE = "stage 2 development diagnostics (diagnostic, not deciding; the verdict is in dev-score.json)"
@@ -88,7 +89,7 @@ def test_no_decline_never_declines_and_equals_the_translator_where_accepted(worl
     declines = 0
     for seed in world["agents"]:
         assert None not in english["translator_no_decline"][seed]
-        for kept, real in zip(english["translator_no_decline"][seed], english["translator"][seed]):
+        for kept, real in zip(english["translator_no_decline"][seed], english["translator"][seed], strict=True):
             if real is None:
                 declines += 1
             else:
@@ -100,7 +101,9 @@ def test_no_decline_on_a_translator_that_declines_everything(world):
     nothing = {**world["translator"], "cutoffs": {c: -1.0 for c in ("far", "split", "close")}}
     result = diagnose(world, nothing)
     assert all(text is None for seed in world["agents"] for text in result["englishes"]["translator"][seed])
-    assert all(text is not None for seed in world["agents"] for text in result["englishes"]["translator_no_decline"][seed])
+    assert all(
+        text is not None for seed in world["agents"] for text in result["englishes"]["translator_no_decline"][seed]
+    )
     assert result["scores"]["scoring"]["translator"]["agree"]["all"] == 0.0
     assert result["scores"]["scoring"]["translator_no_decline"]["agree"]["all"] > 0.0
     assert result["accepted_declined"]["all"]["accepted"]["pairs"] == 0
@@ -128,7 +131,10 @@ def test_pools_are_the_halves_and_the_matched_half_has_half_as_size(world, diagn
     assert reported["direct_half_a"] == {**reported["direct_half_a"], "A": len(half_a), "B": 0, "total": len(half_a)}
     assert reported["direct_half_b"] == {**reported["direct_half_b"], "A": 0, "B": len(half_b), "total": len(half_b)}
     assert reported["direct_half_b_matched"] == {
-        **reported["direct_half_b_matched"], "A": 0, "B": len(matched), "total": len(matched)
+        **reported["direct_half_b_matched"],
+        "A": 0,
+        "B": len(matched),
+        "total": len(matched),
     }
 
 
@@ -144,8 +150,13 @@ def test_the_matched_half_is_cut_to_the_first_n_human_correct_rounds_of_half_b(w
     assert len(matched) == wanted < len(half_b)
     assert matched == half_b[:wanted]
     assert matched[-1] != half_b[-1]
-    larger = dataclasses.replace(corpus, rounds=tuple(r for r in corpus.rounds if (r.game, r.number) not in {(x.game, x.number) for x in half_b[-3:]}))
-    assert diagnose_script.pool_rounds(larger)["direct_half_b_matched"] == half_b[:-3]  # half B is the smaller: all of it
+    larger = dataclasses.replace(
+        corpus,
+        rounds=tuple(r for r in corpus.rounds if (r.game, r.number) not in {(x.game, x.number) for x in half_b[-3:]}),
+    )
+    assert (
+        diagnose_script.pool_rounds(larger)["direct_half_b_matched"] == half_b[:-3]
+    )  # half B is the smaller: all of it
 
 
 def test_each_direct_english_is_voted_over_its_own_pool(world, diagnosed):
@@ -173,7 +184,8 @@ def test_vocabulary_shares_and_listener_gap_are_reported_for_every_english(world
         for measure in MEASURES:
             for condition in RECORD_CONDITIONS:
                 assert diagnosed["listener_gap"][name][measure][condition] == (
-                    scores["translator_listener"][name][measure][condition] - scores["scoring"][name][measure][condition]
+                    scores["translator_listener"][name][measure][condition]
+                    - scores["scoring"][name][measure][condition]
                 )
 
 
@@ -195,7 +207,12 @@ def test_diagnose_scoring_listener_hears_its_own_matched_descriptions(world, dia
 
     def matched(listener):
         _, chosen = match_chunks(
-            listener, listener.encode_text(longest), world["agents"], vectors, colours, {"inventory": len(inventory)},
+            listener,
+            listener.encode_text(longest),
+            world["agents"],
+            vectors,
+            colours,
+            {"inventory": len(inventory)},
             floor=SETTINGS.probability_floor,
         )
         return {seed: [inventory[i] for i in chosen["inventory"][seed]["real"].tolist()] for seed in seeds}

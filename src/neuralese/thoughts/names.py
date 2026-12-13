@@ -10,7 +10,20 @@ COMMON_FIRST_WORDS = frozenset(
 # A name that is only one of these words ("University", the last word of "Harvard University") begins or ends
 # many other names, so it says little about which one the model means.
 GENERIC_NAME_WORDS = frozenset(
-    {"university", "college", "institute", "academy", "school", "city", "company", "corporation", "republic", "kingdom", "state", "states"}
+    {
+        "university",
+        "college",
+        "institute",
+        "academy",
+        "school",
+        "city",
+        "company",
+        "corporation",
+        "republic",
+        "kingdom",
+        "state",
+        "states",
+    }
 )
 
 _MIN_NAME_LENGTH = 3
@@ -35,7 +48,9 @@ def clean_names_of(names: Iterable[str], *, fallback: bool = True) -> list[str]:
     clean = [
         name
         for name in names
-        if len(name) > 2 and first_word(name) not in COMMON_FIRST_WORDS and not (len(name.split()) == 1 and first_word(name) in GENERIC_NAME_WORDS)
+        if len(name) > 2
+        and first_word(name) not in COMMON_FIRST_WORDS
+        and not (len(name.split()) == 1 and first_word(name) in GENERIC_NAME_WORDS)
     ]
     return clean or names if fallback else clean
 

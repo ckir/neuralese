@@ -15,9 +15,9 @@ from neuralese.scoring.splits import split_of
 from neuralese.thoughts.questions import (
     DETECTOR_HOLDOUT_RELATIONS,
     Question,
+    _aliases,
     fact_names,
     load_questions,
-    _aliases,
     make_pairs,
     sample,
 )
@@ -127,9 +127,7 @@ def test_bad_alias_literal_names_uid(sample_csv, tmp_path):
         load_questions(path)
 
 
-@pytest.mark.parametrize(
-    "column", ["r2(r1(e1)).prompt", "r2(r1(e1)).subject", "e2.value", "e3.value"]
-)
+@pytest.mark.parametrize("column", ["r2(r1(e1)).prompt", "r2(r1(e1)).subject", "e2.value", "e3.value"])
 def test_empty_required_field_names_uid(sample_csv, tmp_path, column):
     def edit(row):
         if row["uid"] == "2":
@@ -227,7 +225,13 @@ def _spread(count, *, categories=("c1", "c2"), splits=("train", "development")):
     """Questions with their own fact and answer, spread over every (category, split) group in turn."""
     groups = [(c, s) for c in categories for s in splits]
     return [
-        make_question(uid, fact_id=f"Q{uid}", answer=f"A{uid}", category=groups[uid % len(groups)][0], split=groups[uid % len(groups)][1])
+        make_question(
+            uid,
+            fact_id=f"Q{uid}",
+            answer=f"A{uid}",
+            category=groups[uid % len(groups)][0],
+            split=groups[uid % len(groups)][1],
+        )
         for uid in range(count)
     ]
 
@@ -270,7 +274,7 @@ def test_an_alias_entry_that_is_not_a_string_is_refused(sample_csv, tmp_path):
         return row
 
     path = rewrite(sample_csv, tmp_path / "number.csv", edit)
-    with pytest.raises(ValueError, match="uid 3.*neither a string nor a sequence"):
+    with pytest.raises(ValueError, match=r"uid 3.*neither a string nor a sequence"):
         load_questions(path)
 
 

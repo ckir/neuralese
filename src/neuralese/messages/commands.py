@@ -21,9 +21,21 @@ from neuralese.messages.colour import ciede2000, condition_of, to_lab
 from neuralese.messages.contexts import Context, ContextError, generate_context, key_generator, shuffled, torch_threads
 from neuralese.messages.corpus import CorpusLayoutError, build_inventory, load_corpus, split_rounds
 from neuralese.messages.listener import load_listener, save_listener, train_listener
-from neuralese.messages.score import refuse_existing_final, render_verdict, score_split, write_development, write_final_set
+from neuralese.messages.score import (
+    refuse_existing_final,
+    render_verdict,
+    score_split,
+    write_development,
+    write_final_set,
+)
 from neuralese.messages.settings import Settings
-from neuralese.messages.translate import NoFiniteCloseness, calibrate, load_translator, save_translator, translate_vector
+from neuralese.messages.translate import (
+    NoFiniteCloseness,
+    calibrate,
+    load_translator,
+    save_translator,
+    translate_vector,
+)
 from neuralese.provenance import code_version, sha256_file
 from neuralese.records import RecordError
 from neuralese.scoring.record import FinalExistsError, to_json
@@ -42,7 +54,12 @@ CELL_FIELDS = (
     ("best_control_value", True),
 )
 # What each step needs to have passed before it may run.
-REQUIRES = {"listeners": (), "agents": ("yardstick",), "translator": ("yardstick", "agents"), "score": ("yardstick", "agents")}
+REQUIRES = {
+    "listeners": (),
+    "agents": ("yardstick",),
+    "translator": ("yardstick", "agents"),
+    "score": ("yardstick", "agents"),
+}
 OWN_GATE = {"listeners": "yardstick", "agents": "agents", "translator": None}  # the translator has no gate
 REMEDY_STEP = {"yardstick": "listeners", "agents": "agents"}
 
@@ -128,7 +145,9 @@ def _gates(root: Path) -> dict:
     except (ValueError, UnicodeDecodeError) as error:
         raise RecordError(f"{path} is unreadable ({error}). Run: {TRAIN_COMMAND} --step all") from error
     if not isinstance(found, dict):
-        raise RecordError(f"{path} is unreadable (expected a JSON object, found {type(found).__name__}). Run: {TRAIN_COMMAND} --step all")
+        raise RecordError(
+            f"{path} is unreadable (expected a JSON object, found {type(found).__name__}). Run: {TRAIN_COMMAND} --step all"
+        )
     return found
 
 
@@ -171,7 +190,9 @@ def _invalidate(root: Path, step: str) -> None:
     try:
         found = _gates(root)
     except RecordError:
-        (root / "gates.json").unlink()  # unreadable means no gate has passed: downstream steps will require theirs again
+        (
+            root / "gates.json"
+        ).unlink()  # unreadable means no gate has passed: downstream steps will require theirs again
         found = {}
     if OWN_GATE[step] in found:
         del found[OWN_GATE[step]]
@@ -193,7 +214,9 @@ def _train_listeners(root: Path) -> int:
     root.mkdir(parents=True, exist_ok=True)
     _invalidate(root, "listeners")
 
-    translators, translator_vocabulary = train_listener(half_a, seed=settings.translator_listener_seed, settings=settings)
+    translators, translator_vocabulary = train_listener(
+        half_a, seed=settings.translator_listener_seed, settings=settings
+    )
     save_listener(
         root / "listener-translator.pt",
         translators,
@@ -211,8 +234,12 @@ def _train_listeners(root: Path) -> int:
     inventories = {t: set(build_inventory(half_a, t)) for t in settings.inventory_grid}
     with torch_threads(settings.compute_threads):
         report = {
-            "scoring": gates.yardstick_report(scoring, scoring_vocabulary, development, inventories=inventories, settings=settings),
-            "translator": gates.yardstick_report(translators, translator_vocabulary, development, inventories=inventories, settings=settings),
+            "scoring": gates.yardstick_report(
+                scoring, scoring_vocabulary, development, inventories=inventories, settings=settings
+            ),
+            "translator": gates.yardstick_report(
+                translators, translator_vocabulary, development, inventories=inventories, settings=settings
+            ),
         }
     _write_gates(root, {**_gates(root), "yardstick": report})
     accuracy = report["scoring"]["accuracy"]
@@ -243,7 +270,10 @@ def _train_agents(root: Path) -> int:
             per_seed.append(agent_success(speaker, listener, development))
 
     success = {
-        condition: [[hit for hit, round_ in zip(hits, development) if round_.condition == condition] for hits in per_seed]
+        condition: [
+            [hit for hit, round_ in zip(hits, development, strict=True) if round_.condition == condition]
+            for hits in per_seed
+        ]
         for condition in ("far", "split", "close")
     }
     report = gates.agent_gate(success, settings=settings)
@@ -276,7 +306,10 @@ def _train_translator(root: Path) -> int:
     )
     agents = {
         seed: load_agents(
-            root / f"agents-seed{seed}.pt", agent_record(seed), settings=settings, remedy=f"{TRAIN_COMMAND} --step agents"
+            root / f"agents-seed{seed}.pt",
+            agent_record(seed),
+            settings=settings,
+            remedy=f"{TRAIN_COMMAND} --step agents",
         )
         for seed in settings.agent_seeds
     }
@@ -350,15 +383,19 @@ def _score(root: Path, *, final: bool, as_json: bool) -> int:
     )
     agents = {
         seed: load_agents(
-            root / f"agents-seed{seed}.pt", agent_record(seed), settings=settings, remedy=f"{TRAIN_COMMAND} --step agents"
+            root / f"agents-seed{seed}.pt",
+            agent_record(seed),
+            settings=settings,
+            remedy=f"{TRAIN_COMMAND} --step agents",
         )
         for seed in settings.agent_seeds
     }
     corpus = load_corpus(corpus_path())
     agents_remedy = f"{TRAIN_COMMAND} --step agents"
-    part_records = {
+    part_records: dict[str, object] = {
         "agents": [
-            _stored_record(root / f"agents-seed{seed}.pt", agent_record(seed), agents_remedy) for seed in settings.agent_seeds
+            _stored_record(root / f"agents-seed{seed}.pt", agent_record(seed), agents_remedy)
+            for seed in settings.agent_seeds
         ],
         "translator_listener": _stored_record(root / "listener-translator.pt", translator_expected, listeners),
         "scoring_listener": _stored_record(root / "listener-scoring.pt", scoring_expected, listeners),
@@ -399,7 +436,9 @@ def run_score(args: argparse.Namespace) -> int:
 
 NOT_SCORED = "not yet scored"
 EARLIER_TRANSLATOR = "the stored score is for an earlier translator"
-VECTOR_NEEDS_ROUND = "a vector needs its round: without one, real messages could not be told from random vectors on development"
+VECTOR_NEEDS_ROUND = (
+    "a vector needs its round: without one, real messages could not be told from random vectors on development"
+)
 NOTHING_READABLE = "nothing readable"
 HUE_MAX, SATURATION_MAX, LIGHTNESS = 359, 100, 50
 
@@ -428,10 +467,16 @@ def _parse_round(text: str, *, settings: Settings) -> tuple[dict, tuple, int, st
     if not isinstance(given, dict):
         raise InputError("--round must be a JSON object with the keys colours and target")
     if set(given) != {"colours", "target"}:
-        raise InputError(f"--round must have exactly the keys colours and target, found {', '.join(sorted(given)) or 'none'}")
+        raise InputError(
+            f"--round must have exactly the keys colours and target, found {', '.join(sorted(given)) or 'none'}"
+        )
     colours, target = given["colours"], given["target"]
-    if not (isinstance(colours, list) and len(colours) == 3 and all(isinstance(c, list) and len(c) == 3 for c in colours)):
-        raise InputError("colours must be a list of three colours, each a list of three numbers [hue, saturation, lightness]")
+    if not (
+        isinstance(colours, list) and len(colours) == 3 and all(isinstance(c, list) and len(c) == 3 for c in colours)
+    ):
+        raise InputError(
+            "colours must be a list of three colours, each a list of three numbers [hue, saturation, lightness]"
+        )
     if not all(_is_integer(value) for colour in colours for value in colour):
         raise InputError("every hue, saturation and lightness must be a JSON integer")
     if not _is_integer(target):
@@ -447,7 +492,9 @@ def _parse_round(text: str, *, settings: Settings) -> tuple[dict, tuple, int, st
         raise InputError(f"target is {target}; it must be 0, 1 or 2")
     triple = tuple(tuple(colour) for colour in colours)
     labs = to_lab(torch.tensor(triple))
-    distance = {(i, j): float(ciede2000(labs[i], labs[j])) for i, j in ((0, 1), (0, 2), (1, 2))}
+    distance: dict[tuple[int, ...], float] = {
+        (i, j): float(ciede2000(labs[i], labs[j])) for i, j in ((0, 1), (0, 2), (1, 2))
+    }
     for (i, j), apart in distance.items():
         if apart < settings.same_colour_below:
             raise InputError(

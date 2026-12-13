@@ -1,0 +1,6 @@
+[
+  {"name": "uv", "why": "installs Python, the dependencies and the dev tools (ruff, ty, pytest) from uv.lock; every command runs through it", "install": "curl -LsSf https://astral.sh/uv/install.sh | sh", "in_path": "uv"},
+  {"name": "just", "why": "every project command; `just check` runs every gate CI runs", "install": "https://github.com/casey/just/releases/tag/1.58.0", "in_path": "just"},
+  {"name": "lefthook", "why": "runs lint, format, the lock check and the secret scan on what is staged, before each commit (`just setup` installs the hook)", "install": "https://github.com/evilmartians/lefthook/releases/tag/v2.1.17", "in_path": "lefthook"},
+  {"name": "gitleaks", "why": "the secret scan in the pre-commit hook and `just secrets`", "install": "https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1", "in_path": "gitleaks"}
+]

@@ -136,7 +136,6 @@ def test_training_is_deterministic_for_a_seed(synthetic):
     assert any(not torch.equal(a[name], c[name]) for name in a)
 
 
-
 def test_listener_training_runs_at_the_pinned_thread_count(synthetic, monkeypatch):
     seen = []
     real = torch.nn.functional.cross_entropy

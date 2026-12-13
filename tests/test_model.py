@@ -98,7 +98,7 @@ def test_batched_logits_match_single_not_just_the_top_token(tiny_lm):
     # the top token of a tiny random model is nearly always the last input token, so compare every logit
     prompts = [P_SHORT, P_LONG, P_MEDIUM]
     batched = model_module._last_logits_batched(tiny_lm, prompts)
-    for row, prompt in zip(batched, prompts):
+    for row, prompt in zip(batched, prompts, strict=True):
         assert torch.allclose(row, capture(tiny_lm, prompt).logits_last, atol=1e-5), prompt
 
 
@@ -176,7 +176,7 @@ def test_load_gives_a_tokenizer_without_padding_the_end_of_text_token(monkeypatc
 
 
 def test_self_check_passes_on_tiny_models(tiny_lm):
-    assert len(self_check(tiny_lm)) == 4 and all(l.startswith("ok:") for l in self_check(tiny_lm))
+    assert len(self_check(tiny_lm)) == 4 and all(line.startswith("ok:") for line in self_check(tiny_lm))
 
 
 def test_self_check_names_a_broken_step(tiny_lm, monkeypatch):
@@ -219,7 +219,9 @@ def install_fake_loaders(monkeypatch, tmp_path, tiny_lm, model):
     monkeypatch.setenv("NEURALESE_CACHE", str(tmp_path))
     calls = []
     monkeypatch.setattr(AutoModelForCausalLM, "from_pretrained", lambda *a, **k: calls.append("model") or model)
-    monkeypatch.setattr(AutoTokenizer, "from_pretrained", lambda *a, **k: calls.append("tokenizer") or tiny_lm.tokenizer)
+    monkeypatch.setattr(
+        AutoTokenizer, "from_pretrained", lambda *a, **k: calls.append("tokenizer") or tiny_lm.tokenizer
+    )
     return calls
 
 
@@ -298,7 +300,9 @@ def test_self_check_fails_when_batched_logits_drift(tiny_lm, monkeypatch):
     def drifting(lm, prompts):
         logits = real(lm, prompts)
         top = logits.argmax(-1, keepdim=True)
-        return (logits - 0.5).scatter(-1, top, logits.gather(-1, top))  # every logit but the top one drops; the top token stays
+        return (logits - 0.5).scatter(
+            -1, top, logits.gather(-1, top)
+        )  # every logit but the top one drops; the top token stays
 
     monkeypatch.setattr(model_module, "_last_logits_batched", drifting)
     with pytest.raises(AssertionError, match="batched prediction differs from single-prompt prediction"):
@@ -430,13 +434,18 @@ def test_capture_and_run_replaced_do_not_build_a_key_value_cache(tiny_lm):
     assert _past_key_values_seen(tiny_lm, lambda: capture(tiny_lm, P)) == [None]
     assert _past_key_values_seen(tiny_lm, lambda: run_replaced(tiny_lm, P, 1, 2, torch.zeros(32))) == [None]
     assert _past_key_values_seen(tiny_lm, lambda: run_replaced(tiny_lm, P, 0, 2, torch.zeros(32))) == [None]
-    assert _past_key_values_seen(tiny_lm, lambda: tiny_lm.model(input_ids=capture(tiny_lm, P).input_ids[None]))[-1] is not None
+    assert (
+        _past_key_values_seen(tiny_lm, lambda: tiny_lm.model(input_ids=capture(tiny_lm, P).input_ids[None]))[-1]
+        is not None
+    )
 
 
 def test_top_next_tokens_default_batch_is_sixteen_prompts(tiny_lm, monkeypatch):
     sizes = []
     real = model_module._last_logits_batched
-    monkeypatch.setattr(model_module, "_last_logits_batched", lambda lm, prompts: sizes.append(len(prompts)) or real(lm, prompts))
+    monkeypatch.setattr(
+        model_module, "_last_logits_batched", lambda lm, prompts: sizes.append(len(prompts)) or real(lm, prompts)
+    )
     tops = top_next_tokens(tiny_lm, [P_SHORT] * 17)
     assert sizes == [16, 1] and len(tops) == 17
 
@@ -468,4 +477,7 @@ def test_agree_bfloat16_tolerance_is_rtol_5e_2_and_atol_0_25(tiny_lm):
 def test_self_check_names_the_middle_layer(tiny_lm):
     # four vector layers (three blocks plus the input), so the middle one is layer 2
     assert n_layers(tiny_lm) == 4
-    assert self_check(tiny_lm)[0] == "ok: replacing the layer-2 vector at the last position with itself leaves the prediction unchanged"
+    assert (
+        self_check(tiny_lm)[0]
+        == "ok: replacing the layer-2 vector at the last position with itself leaves the prediction unchanged"
+    )
