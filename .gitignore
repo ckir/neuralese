@@ -227,3 +227,7 @@ artifacts/
 
 # Measurement run logs
 docs/measurements/stage0/*.stderr.txt
+
+# Agent worktrees and mutation-testing output
+.claude/worktrees/
+mutants/

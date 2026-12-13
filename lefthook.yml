@@ -1,0 +1,23 @@
+# Git hooks. Install once with `just setup` (or `lefthook install`).
+# pre-commit stays fast (well under 2 s): check-only, staged files only.
+# pre-push adds the type check (a few seconds); the full test suite runs in `just check` and CI.
+
+pre-commit:
+  parallel: true
+  commands:
+    ruff-check:
+      glob: "*.py"
+      run: uv run ruff check --force-exclude {staged_files}
+    ruff-format:
+      glob: "*.py"
+      run: uv run ruff format --check --force-exclude {staged_files}
+    secrets:
+      run: gitleaks git --staged --no-banner --redact --verbose .
+    lock:
+      glob: "{pyproject.toml,uv.lock}"
+      run: uv lock --check
+
+pre-push:
+  commands:
+    types:
+      run: uv run ty check
