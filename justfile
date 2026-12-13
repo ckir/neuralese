@@ -42,6 +42,6 @@ test *args:
 # Every gate, in the order CI runs them; stops at the first failure.
 check: lock lint types secrets test
 
-# Prove each gate fails on a planted violation, in a throwaway clone.
+# Prove each gate fails on a planted violation, in a throwaway clone (needs network; a few minutes).
 verify-gates:
     bash scripts/verify-gates.sh

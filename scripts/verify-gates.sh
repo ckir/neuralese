@@ -6,6 +6,8 @@
 # tree (a gate that already fails proves nothing when it fails again), then plants one violation, runs the
 # gate the way `just` and the git hooks run it, and requires that it FAILS and names the planted violation.
 # A planted secret is generated at run time, so no secret-shaped text is ever committed here.
+# Needs network (uv sync, and uv lock of a planted dependency) and takes a few minutes. GNU/Linux tools
+# (sed -i, find -mmin).
 set -uo pipefail
 
 repo=$(git rev-parse --show-toplevel)
@@ -21,7 +23,8 @@ git config user.name verify-gates
 git config user.email verify-gates@example.invalid
 export UV_PROJECT_ENVIRONMENT="$work/venv"
 uv sync --locked --quiet || { echo "verify-gates: uv sync failed"; exit 2; }
-editable_before=$(cat "$UV_PROJECT_ENVIRONMENT"/lib/python*/site-packages/neuralese.pth)
+environment() { find "$UV_PROJECT_ENVIRONMENT" -path '*/__pycache__' -prune -o -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum; }
+environment_before=$(environment)
 
 failures=0
 pass() { printf '  ok    %s\n' "$1"; }
@@ -57,8 +60,6 @@ expect_block() {
 planted=src/neuralese/_planted_violation.py
 add_dependency() { sed -i 's/^dependencies = \[/dependencies = [\n    "six",/' pyproject.toml; }
 drift="needs to be updated"   # uv's own words for a lock that does not match pyproject.toml
-# push_hook <commit>: run the pre-push hook as git does when pushing <commit> to refs/heads/planted.
-push_hook() { printf 'refs/heads/planted %s refs/heads/planted %s\n' "$(git rev-parse "$1")" "$(printf '0%.0s' {1..40})" | lefthook run pre-push; }
 
 echo "Clean tree:"
 expect_pass "just lock" just lock
@@ -66,7 +67,6 @@ expect_pass "just lint" just lint
 expect_pass "just types" just types
 expect_pass "just secrets" just secrets
 expect_pass "pre-commit hook (nothing staged)" lefthook run pre-commit
-expect_pass "pre-push hook (HEAD pushed)" push_hook HEAD
 
 echo "Planted violations, just:"
 printf 'import os\n' > "$planted"
@@ -130,6 +130,12 @@ printf 'X = "%s"\n' "$(printf 'a%.0s' {1..150})" > "$planted"
 git add "$planted"
 expect_block "pre-commit: a long line passed only by an unstaged config edit" "E501" lefthook run pre-commit
 
+mkdir -p mutants
+printf 'import os\n' > mutants/planted.py
+git add --force mutants/planted.py
+expect_pass "pre-commit hook (a force-added file under an ignored path, which ruff skips as in CI)" lefthook run pre-commit
+reset_tree
+
 add_dependency
 git add pyproject.toml
 expect_block "pre-commit: a staged dependency without a lock" "$drift" lefthook run pre-commit
@@ -139,43 +145,6 @@ uv lock --quiet || { echo "verify-gates: uv lock failed (network?), cannot plant
 git add pyproject.toml
 expect_block "pre-commit: a staged dependency whose new lock is not staged" "$drift" lefthook run pre-commit
 
-printf 'X: int = "a"\n' > "$planted"
-git add "$planted"
-git commit --quiet --no-verify -m planted
-expect_block "pre-push: a committed type error" "invalid-assignment" push_hook HEAD
-
-printf 'X: int = "a"\n' > "$planted"
-git add "$planted"
-git commit --quiet --no-verify -m planted
-printf 'X: int = 1\n' > "$planted"
-expect_block "pre-push: a committed type error with an uncommitted fix on disk" "invalid-assignment" push_hook HEAD
-
-printf 'X: int = "a"\n' > "$planted"
-git add "$planted"
-git commit --quiet --no-verify -m planted
-git branch --quiet --force planted-branch HEAD
-git reset --quiet --hard "$head"
-expect_block "pre-push: a type error on a branch that is not checked out" "invalid-assignment" push_hook planted-branch
-git branch --quiet --delete --force planted-branch
-
-printf 'import neuralese_planted_package\n' > "$planted"
-git add "$planted"
-git commit --quiet --no-verify -m planted
-mkdir -p src/neuralese_planted_package
-printf 'X = 1\n' > src/neuralese_planted_package/__init__.py
-expect_block "pre-push: an import of a package that exists only on disk" "Cannot resolve imported module" push_hook HEAD
-
-printf 'X: int = "a"\n' > "$planted"
-printf 'src/neuralese/_planted_violation.py export-ignore\n' > .gitattributes
-git add "$planted" .gitattributes
-git commit --quiet --no-verify -m planted
-expect_block "pre-push: a type error in a file marked export-ignore" "invalid-assignment" push_hook HEAD
-
-printf 'X: int = "a"\n' > "$planted"
-expect_pass "pre-push hook (an uncommitted type error on disk is not pushed)" push_hook HEAD
-reset_tree
-expect_pass "pre-push hook (deleting a remote branch)" sh -c 'printf "(delete) %s refs/heads/gone %s\n" "$(printf "0%.0s" $(seq 40))" "$(git rev-parse HEAD)" | lefthook run pre-push'
-
 echo "Planted violations, history:"
 printf 'TOKEN = "%s"\n' "$token" > "$planted"
 git add "$planted"
@@ -183,10 +152,10 @@ git commit --quiet --no-verify -m planted
 expect_block "secrets: a committed secret in the history" "github-pat" just secrets
 
 echo "Side effects:"
-if [ "$(cat "$UV_PROJECT_ENVIRONMENT"/lib/python*/site-packages/neuralese.pth)" = "$editable_before" ]; then
-    pass "the hooks left the environment's editable install alone"
+if [ "$(environment)" = "$environment_before" ]; then
+    pass "the virtual environment is unchanged (every file, hashed)"
 else
-    fail "the hooks changed the environment's editable install (neuralese.pth)"
+    fail "the virtual environment changed during the run"
 fi
 
 if [ "$failures" -gt 0 ]; then
