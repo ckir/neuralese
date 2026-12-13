@@ -7,16 +7,16 @@
 #
 # pre-commit stays around a second. Type checking and the tests are not hooks: they run in `just check` and
 # CI (ci.yml), which checks the pushed commit and is the authority. The hook calls the tools in .venv
-# (`just setup`) and never runs uv sync or rewrites uv.lock. To commit past it: `git commit --no-verify`.
+# (`just setup`), checks they match the staged uv.lock, and never syncs or rewrites uv.lock. To commit past it: `git commit --no-verify`.
 
 pre-commit:
   parallel: true
   commands:
+    # No glob on the ruff commands: besides .py files, pyproject.toml, uv.lock (the ruff version), .gitignore,
+    # ruff.toml and .python-version can each change what ruff reports, so ruff checks every commit.
     ruff-check:
-      glob: "{*.py,pyproject.toml}"
       run: bash scripts/in-snapshot.sh ruff check
     ruff-format:
-      glob: "{*.py,pyproject.toml}" # a [tool.ruff.format] change can reformat every file
       run: bash scripts/in-snapshot.sh ruff format --check
     secrets:
       run: gitleaks git --staged --no-banner --redact --verbose .

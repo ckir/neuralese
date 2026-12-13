@@ -8,23 +8,30 @@
 # .gitignore there as it does here. The command runs with the copy as its working directory and the project's
 # virtual environment first on PATH: UV_PROJECT_ENVIRONMENT, else this checkout's .venv, else the main
 # checkout's .venv (a linked worktree, such as one under .claude/worktrees/, shares the hook but usually has
-# no .venv of its own). The environment is never synced from here, and the command runs without git's hook
-# variables (GIT_DIR, GIT_INDEX_FILE, ...), so nothing it runs can act on this repository.
+# no .venv of its own). Before ruff runs, uv checks (without changing anything) that the environment holds
+# exactly the dev tools the STAGED uv.lock pins, so the hook never reports what a different ruff than CI's
+# would say. The environment is never synced from here, and the command runs without git's hook variables
+# (GIT_DIR, GIT_INDEX_FILE, ...), so nothing it runs can act on this repository.
 set -euo pipefail
 repo=$(git rev-parse --show-toplevel)
 main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)
 if [ -n "${UV_PROJECT_ENVIRONMENT:-}" ]; then
     venv=$UV_PROJECT_ENVIRONMENT
     case "$venv" in /*) ;; *) venv=$repo/$venv ;; esac # uv reads a relative value from the project root
-elif [ -d "$repo/.venv" ]; then
+elif [ -e "$repo/.venv" ] || [ -L "$repo/.venv" ]; then # -L: a broken link is this checkout's, not a reason to fall back
     venv=$repo/.venv
 else
     venv=$main/.venv
 fi
+if [ -L "$venv" ] && [ ! -e "$venv" ]; then
+    # uv sync refuses to replace a dangling link (os error 17), so `just setup` alone would fail here.
+    echo "in-snapshot.sh: $venv is a broken symlink; remove it, then run \`just setup\`" >&2
+    exit 1
+fi
+export PATH="$venv/bin:$PATH"
 tool=$1
-if [ "$tool" = uv ]; then
-    command -v uv >/dev/null || { echo "in-snapshot.sh: uv is not on PATH (see .claude/recommended-tools.json)" >&2; exit 1; }
-elif [ ! -x "$venv/bin/$tool" ]; then
+command -v uv >/dev/null || { echo "in-snapshot.sh: uv is not on PATH (see .claude/recommended-tools.json)" >&2; exit 1; }
+if [ "$tool" != uv ] && [ ! -x "$venv/bin/$tool" ]; then
     echo "in-snapshot.sh: no $tool in $venv; run \`just setup\` (installs the dev tools and the hook)" >&2
     exit 1
 fi
@@ -40,6 +47,12 @@ trap 'rm -rf "$snapshot"' EXIT
 git checkout-index --all --prefix="$snapshot/"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
 git init --quiet "$snapshot"
-export PATH="$venv/bin:$PATH"
 cd "$snapshot"
+if [ "$tool" = ruff ]; then
+    if ! out=$(UV_PROJECT_ENVIRONMENT=$venv uv sync --locked --check --offline --inexact --only-group dev 2>&1); then
+        printf '%s\n' "$out" >&2
+        echo "in-snapshot.sh: the tools in $venv are not the ones the staged uv.lock pins; run \`just setup\`" >&2
+        exit 1
+    fi
+fi
 "$@"

@@ -148,15 +148,15 @@ uv lock --quiet || { echo "verify-gates: uv lock failed (network?), cannot plant
 git add pyproject.toml
 expect_block "pre-commit: a staged dependency whose new lock is not staged" "$drift" lefthook run pre-commit
 
-printf '\n[tool.ruff.format]\nquote-style = "single"\n' >> pyproject.toml
-git add pyproject.toml
-expect_block "pre-commit: a staged format setting that would reformat the code" "files would be reformatted" lefthook run pre-commit
-
 echo "Planted violations, real commits through the installed hook:"
 lefthook install >/dev/null
 printf 'import os\n' > "$planted"
 git add "$planted"
 expect_block "git commit: a staged lint error" "F401" git commit --quiet -m planted
+
+printf '\n[tool.ruff.format]\nquote-style = "single"\n' >> pyproject.toml
+git add pyproject.toml
+expect_block "git commit: a staged format setting that would reformat the code" "files would be reformatted" git commit --quiet -m planted
 
 printf 'X = 1\n' > "$planted"
 git add "$planted"
@@ -166,16 +166,40 @@ expect_block "git commit -a: a lint error only in the unstaged edit -a commits" 
 
 ln -s "$UV_PROJECT_ENVIRONMENT" .venv # the main checkout's environment, as `just setup` makes it
 git worktree add --quiet --detach "$work/linked" "$head"
+linked() { env -u UV_PROJECT_ENVIRONMENT git -C "$work/linked" "$@"; }
+reset_linked() { git -C "$work/linked" reset --quiet --hard "$head"; } # expect_block resets only the main tree
 printf 'import os\n' > "$work/linked/$planted"
 git -C "$work/linked" add "$planted"
-expect_block "git commit in a linked worktree without its own .venv" "F401" env -u UV_PROJECT_ENVIRONMENT git -C "$work/linked" commit --quiet -m planted
+expect_block "git commit in a linked worktree without its own .venv" "F401" linked commit --quiet -m planted
+reset_linked
 printf 'X = 1\n' > "$work/linked/$planted"
 git -C "$work/linked" add "$planted"
-expect_pass "git commit in a linked worktree (clean file)" env -u UV_PROJECT_ENVIRONMENT git -C "$work/linked" commit --quiet -m planted
+expect_pass "git commit in a linked worktree (clean file)" linked commit --quiet -m planted
+reset_linked
+ln -s "$work/no-such-venv" "$work/linked/.venv"
+printf 'X = 1\n' > "$work/linked/$planted"
+git -C "$work/linked" add "$planted"
+expect_block "git commit in a linked worktree whose .venv is a broken symlink" "broken symlink" linked commit --quiet -m planted
+rm "$work/linked/.venv"
+reset_linked
+environment_after_hooks=$(environment)
+
+# An environment whose ruff is not the one uv.lock pins (a stale .venv after switching branches, or a linked
+# worktree using the main checkout's): the hook stops instead of reporting another ruff's verdict.
+pinned=$("$UV_PROJECT_ENVIRONMENT/bin/ruff" --version | cut -d' ' -f2)
+other=0.17.6; [ "$pinned" = "$other" ] && other=0.17.5
+VIRTUAL_ENV=$UV_PROJECT_ENVIRONMENT uv pip install --quiet "ruff==$other" || { echo "verify-gates: uv pip install failed (network?), cannot plant a stale ruff"; exit 2; }
+skew="not the ones the staged uv.lock pins"
+printf 'X = 1\n' > "$planted"
+git add "$planted"
+expect_block "git commit with a stale environment (ruff $other, uv.lock pins $pinned)" "$skew" git commit --quiet -m planted
+printf 'X = 1\n' > "$work/linked/$planted"
+git -C "$work/linked" add "$planted"
+expect_block "git commit in a linked worktree using the main checkout's stale environment" "$skew" linked commit --quiet -m planted
 git worktree remove --force "$work/linked"
 rm .venv
 rm -f .git/hooks/pre-commit
-environment_after_hooks=$(environment)
+uv sync --locked --quiet
 
 echo "Planted violations, history:"
 printf 'TOKEN = "%s"\n' "$token" > "$planted"
