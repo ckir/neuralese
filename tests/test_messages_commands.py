@@ -91,6 +91,40 @@ def test_the_yardstick_gate_runs_at_the_pinned_thread_count(setup, monkeypatch):
     assert counts and set(counts) == {3}
 
 
+def test_yardstick_reports_score_each_listener_on_its_own_half(setup, monkeypatch):
+    trained = {}  # seed -> (listener, vocabulary) exactly as train_listener returned them
+    real_train = commands.train_listener
+
+    def train_spy(rounds, *, seed, settings):
+        trained[seed] = real_train(rounds, seed=seed, settings=settings)
+        return trained[seed]
+
+    heard = []  # (listener, vocabulary) handed to each yardstick_report call, in call order
+    real_report = commands.gates.yardstick_report
+
+    def report_spy(listener, vocabulary, *rest, **kwargs):
+        heard.append((listener, vocabulary))
+        who = next(seed for seed, (l, v) in trained.items() if l is listener)
+        return {**real_report(listener, vocabulary, *rest, **kwargs), "heard_by_seed": who}
+
+    monkeypatch.setattr(commands, "train_listener", train_spy)
+    monkeypatch.setattr(commands.gates, "yardstick_report", report_spy)
+    assert train(setup, "listeners") == 0
+    half_a_seed, half_b_seed = TINY.translator_listener_seed, TINY.scoring_listener_seed
+    assert half_a_seed != half_b_seed and set(trained) == {half_a_seed, half_b_seed}
+    scoring, scoring_vocabulary = trained[half_b_seed]  # the half-B listener is the scoring one
+    translator, translator_vocabulary = trained[half_a_seed]  # the half-A listener is the translator's
+    assert scoring is not translator and scoring_vocabulary is not translator_vocabulary
+    # each report is tied to the listener it measured through the seed the spy stamped on it
+    stored = gates_of(setup)["yardstick"]
+    assert stored["scoring"]["heard_by_seed"] == half_b_seed
+    assert stored["translator"]["heard_by_seed"] == half_a_seed
+    # and the vocabulary that went with each listener is its own, by identity
+    assert len(heard) == 2
+    assert heard[0][0] is scoring and heard[0][1] is scoring_vocabulary
+    assert heard[1][0] is translator and heard[1][1] is translator_vocabulary
+
+
 def test_the_agent_gate_runs_at_the_pinned_thread_count(setup, monkeypatch):
     monkeypatch.setattr(commands, "current_settings", lambda: dataclasses.replace(TINY, compute_threads=3))
     counts = []
@@ -284,6 +318,37 @@ def test_translator_needs_the_agents_gate_too(setup, capsys):
     err = capsys.readouterr().err
     assert "agents-seed0.pt" in err and err.rstrip().endswith("Run: neuralese messages train --step agents")
     assert len(err.splitlines()) == 1
+
+
+@pytest.mark.parametrize("step", ["translator", "score"])
+def test_refusal_names_the_remedy_for_the_first_open_gate(setup, capsys, step):
+    # REQUIRES lists the yardstick gate before the agents gate, and REMEDY_STEP maps them to listeners and agents,
+    # so a refusal for two open gates names `--step listeners`; with only the agents gate open it names `--step agents`.
+    root = setup / "messages"
+    run = (lambda: train(setup, "translator")) if step == "translator" else (lambda: score_cmd(setup))
+    train_command = "neuralese messages train"
+    passed_yardstick = {"yardstick": {"scoring": {"passed": True}}}
+    cases = (
+        (  # no gates.json at all: both gates were never run
+            None,
+            "the yardstick gate has not been run, the agents gate has not been run",
+            "listeners",
+        ),
+        (  # both gates written and failed
+            {"yardstick": {"scoring": {"passed": False}}, "agents": {"passed": False}},
+            "the yardstick gate has not passed, the agents gate has not passed",
+            "listeners",
+        ),
+        (passed_yardstick, "the agents gate has not been run", "agents"),
+        ({**passed_yardstick, "agents": {"passed": False}}, "the agents gate has not passed", "agents"),
+    )
+    for gates, states, remedy in cases:
+        root.mkdir(parents=True, exist_ok=True)
+        if gates is not None:
+            (root / "gates.json").write_text(json.dumps(gates))
+        capsys.readouterr()
+        assert run() == 3
+        assert capsys.readouterr().err == f"{step} refused: {states}. Run: {train_command} --step {remedy}\n"
 
 
 def test_train_agents_step_needs_a_passed_yardstick(setup, capsys):
@@ -1163,6 +1228,28 @@ def test_translate_generates_the_other_contexts_from_the_canonical_round_key(sco
     assert seen[0][1:] == wanted
 
 
+def test_translate_shuffles_the_round_context_by_its_own_key(scorable, monkeypatch, capsys):
+    from neuralese.messages.contexts import Context, shuffled
+
+    seen = []
+    real = commands.translate_vector
+
+    def spy(vector, contexts, *rest, **kwargs):
+        seen.append(contexts)
+        return real(vector, contexts, *rest, **kwargs)
+
+    monkeypatch.setattr(commands, "translate_vector", spy)
+    assert run_translate(scorable, capsys, *with_round(FAR))[0] == 0
+    colours = tuple(tuple(c) for c in FAR["colours"])
+    plain = Context(colours, FAR["target"])
+    expected = shuffled(plain, "round:" + canonical(FAR))
+    # the key is chosen so that the three readings differ: a later change cannot make them coincide silently
+    assert expected != plain
+    assert expected != shuffled(plain, "round:")
+    assert seen[0][0] == expected
+    assert seen[0][0] != plain and seen[0][0] != shuffled(plain, "round:")
+
+
 def test_translate_shows_development_then_final_score(scorable, capsys):
     write_verdict(scorable, "development", value=0.9137)
     code, out, err = run_translate(scorable, capsys, *with_round(FAR))
@@ -1190,6 +1277,34 @@ def test_translate_rejects_a_triple_with_no_condition(scorable, capsys):
     for distance in ("10.43", "24.95", "14.51"):
         assert distance in message
     assert "none of far, split or close" in message
+
+
+@pytest.mark.parametrize("target", [1, 2])
+def test_close_target_message_when_target_index_is_above_the_other(scorable, capsys, target):
+    # NO_CONDITION's pairs are 10.43 (colours 0, 1), 24.95 (colours 0, 2) and 14.51 (colours 1, 2) apart, as the test above
+    # shows for target 0. For a target above the other colour the message must still read the pair as (low, high).
+    # target 1: first=0, second=2: the target is 10.43 from colour 0 and 14.51 from colour 2; colours 0 and 2 are 24.95 apart.
+    # target 2: first=0, second=1: the target is 24.95 from colour 0 and 14.51 from colour 1; colours 0 and 1 are 10.43 apart.
+    round_ = {**NO_CONDITION, "target": target}
+    expected = {
+        1: "the target (colour 1) is 10.43 from colour 0 and 14.51 from colour 2, and colours 0 and 2 are 24.95 apart",
+        2: "the target (colour 2) is 24.95 from colour 0 and 14.51 from colour 1, and colours 0 and 1 are 10.43 apart",
+    }[target]
+    message = one_line_error(*run_translate(scorable, capsys, *with_round(round_)))
+    assert message == f"{expected}: none of far, split or close (close is below 20)"
+
+
+def test_translate_refuses_distinct_colours_closer_than_the_floor(scorable, capsys):
+    # Hue 10 and hue 12 at saturation 50, lightness 50 are two different colours (the test above has the exact repeat) but a
+    # 2-degree hue step is a just-noticeable difference (CIEDE2000 of order 1): above 0 and well under the 3.5 floor.
+    assert TINY.same_colour_below == 3.5
+    close_pair = {"colours": [[10, 50, 50], [12, 50, 50], [130, 50, 50]], "target": 0}
+    message = one_line_error(*run_translate(scorable, capsys, *with_round(close_pair)))
+    prefix = "colours 0 and 1 ([10, 50, 50] and [12, 50, 50]) are "
+    suffix = " apart in CIEDE2000; at least 3.5 is needed to tell two colours apart"
+    assert message.startswith(prefix) and message.endswith(suffix)
+    apart = message[len(prefix) : -len(suffix)]
+    assert apart != "0.00" and 0.0 < float(apart) < 3.5
 
 
 def test_translate_context_error_is_exit_2(scorable, monkeypatch, capsys):
