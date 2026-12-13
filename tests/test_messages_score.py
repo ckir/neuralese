@@ -10,6 +10,7 @@ import torch
 from neuralese import pins
 from neuralese.messages import score
 from neuralese.messages.agents import train_agents
+from neuralese.messages.baselines import random_descriptions
 from neuralese.messages.contexts import Context, shuffled
 from neuralese.messages.corpus import half_of, load_corpus, split_rounds
 from neuralese.messages.items import agent_picks, speaker_messages
@@ -302,6 +303,158 @@ def test_control_agree_uses_the_real_message_pick(world, monkeypatch, quick):
     control = random_direction_like(messages, generator=torch.Generator().manual_seed(1))
     contexts = [[Context(r.colours, r.target)] for r in development]
     assert not torch.equal(agent_picks(listener, control, contexts), agent_picks(listener, messages, contexts))
+
+
+def stub_worth(monkeypatch, inventory):
+    """Replace item_scores with a score that can be read off the English: the position in the inventory of 12, as (position + 1) / 13.
+
+    A declined (None) English is 0, as in the real item_scores; `target` is the square of `agree`, so the two
+    measures differ. An English outside the inventory (a direct or human one) is 0.5; no test below reads those.
+    """
+
+    def worth(description):
+        if description is None:
+            return 0.0
+        return (inventory.index(description) + 1) / (len(inventory) + 1) if description in inventory else 0.5
+
+    def fake(english, agent_pick, contexts, listener, vocabulary):
+        assert len(english) == agent_pick.shape[0] == len(contexts)
+        agree = torch.tensor([worth(text) for text in english], dtype=torch.float64)
+        return {"agree": agree, "target": agree * agree}
+
+    monkeypatch.setattr(score, "item_scores", fake)
+    return worth
+
+
+# which description each (seed, kind) vector matches at a round: a different, uneven sequence for every seed and kind
+KIND_NUMBER = {"real": 0, "random_direction": 1, "unrelated": 2}
+
+
+def chosen_index(seed, kind, row, size):
+    k = KIND_NUMBER[kind]
+    return (row * row * (seed + 1 + k) // 7 + row * (k + 1) // 4 + 2 * seed + k) % size
+
+
+def stub_chosen(monkeypatch, size):
+    """Belief matching that chooses `chosen_index` for every vector and gives every one a divergence of 0."""
+    real = score.match_chunks
+
+    def fake(listener, text, agents, vectors, colours, sizes, *, floor):
+        best, chosen = real(listener, text, agents, vectors, colours, sizes, floor=floor)
+        for key in best:
+            for seed in best[key]:
+                for kind in best[key][seed]:
+                    best[key][seed][kind].zero_()
+                    picked = [chosen_index(seed, kind, row, size) for row in range(len(colours))]
+                    chosen[key][seed][kind].copy_(torch.tensor(picked))
+        return best, chosen
+
+    monkeypatch.setattr(score, "match_chunks", fake)
+
+
+def rows_in(development, condition):
+    return [i for i, r in enumerate(development) if condition == "all" or r.condition == condition]
+
+
+def test_random_english_baseline_scores_the_random_descriptions(world, monkeypatch, quick):
+    inventory = world["translator"]["inventory"]
+    worth = stub_worth(monkeypatch, inventory)
+    development = world["development"]
+    drawn = random_descriptions(development, inventory)  # one description per round, the same for every seed
+    records, _ = run(world)
+    by = by_what(records)
+    figures = set()
+    for what, record in by.items():
+        _, place, measure, condition = what.split("/")
+        rows = rows_in(development, condition)
+        # the random baseline's figure is the mean over the condition's rounds of the drawn description's score
+        # (every seed has the same draw, so the mean over the seeds changes nothing); `target` is the square
+        expected = sum(worth(drawn[i]) ** (2 if measure == "target" else 1) for i in rows) / len(rows)
+        figure = next(c for c in record.comparisons if c.name == "random").other
+        assert figure == pytest.approx(expected, abs=1e-9), what
+        assert expected > 0.0  # a None description scores 0, so the figure tells the draw from "no English"
+        if measure == "agree":
+            figures.add(round(expected, 6))
+    assert len(figures) > 1  # the conditions' figures differ, so the rows of each condition are the ones used
+
+
+def test_each_control_is_scored_on_its_own_chosen_descriptions(world, monkeypatch, quick):
+    inventory = world["translator"]["inventory"]
+    worth = stub_worth(monkeypatch, inventory)
+    stub_chosen(monkeypatch, len(inventory))
+    development = world["development"]
+    nothing_declined = {**world["translator"], "cutoffs": {c: float("inf") for c in CONDITIONS}}
+    records, _ = run(world, translator=nothing_declined)
+
+    def figure(kind, rows, measure):
+        """The mean over the seeds and the rows of the score of the description this kind's vector chose."""
+        power = 2 if measure == "target" else 1
+        values = [
+            worth(inventory[chosen_index(seed, kind, row, len(inventory))]) ** power for seed in (0, 1, 2) for row in rows
+        ]
+        return sum(values) / len(values)
+
+    for record in records:
+        _, place, measure, condition = record.what.split("/")
+        rows = rows_in(development, condition)
+        comparisons = {c.name: c for c in record.comparisons}
+        assert record.parts["declined_share"] == 0.0  # nothing declined: every vector's English is its chosen one
+        assert record.translator == pytest.approx(figure("real", rows, measure), abs=1e-9)
+        assert comparisons["random_direction"].other == pytest.approx(figure("random_direction", rows, measure), abs=1e-9)
+        assert comparisons["unrelated"].other == pytest.approx(figure("unrelated", rows, measure), abs=1e-9)
+    # the test could fail: over all rounds the three kinds choose different descriptions with different figures
+    everyone = range(len(development))
+    assert len({round(figure(kind, everyone, "agree"), 6) for kind in KIND_NUMBER}) == 3
+
+
+def test_score_record_parts_carry_the_agent_coverage_and_seed_figures(world, monkeypatch, quick):
+    inventory = world["translator"]["inventory"]
+    worth = stub_worth(monkeypatch, inventory)
+    kept = inventory[:6]  # the six plain colour words: the "... too" descriptions of the rounds are outside it
+    stub_chosen(monkeypatch, len(kept))
+    development = world["development"]
+    translator = {**world["translator"], "inventory": kept, "cutoffs": {c: float("inf") for c in CONDITIONS}}
+    records, _ = run(world, translator=translator)
+    # the agent listener's own hits: per round, the share of its contexts where its pick (from the real message) is the target
+    in_round = [[shuffled(Context(r.colours, r.target), f"listener:{r.game}:{r.number}")] for r in development]
+    transfer = [score.round_contexts(r, "transfer", settings=SETTINGS) for r in development]
+    hits = {"in_round": [], "transfer": []}
+    for seed in (0, 1, 2):
+        speaker, listener = world["agents"][seed]
+        messages = speaker_messages(speaker, development)
+        for place, contexts in (("in_round", in_round), ("transfer", transfer)):
+            picks = agent_picks(listener, messages, contexts).tolist()
+            hits[place].append([sum(p == c.target for p, c in zip(row, ctxs)) / len(ctxs) for row, ctxs in zip(picks, contexts)])
+
+    def mean(values):
+        values = list(values)
+        return sum(values) / len(values)
+
+    seen = {"in_round": set(), "transfer": set(), "coverage": set(), "seed": set()}
+    for record in records:
+        _, place, measure, condition = record.what.split("/")
+        rows = rows_in(development, condition)
+        power = 2 if measure == "target" else 1
+        in_round_success = mean(hits["in_round"][s][i] for s in (0, 1, 2) for i in rows)
+        transfer_success = mean(hits["transfer"][s][i] for s in (0, 1, 2) for i in rows)
+        coverage = mean(float(development[i].description in kept) for i in rows)
+        assert record.parts["agent_in_round_success"] == pytest.approx(in_round_success, abs=1e-9), record.what
+        assert record.parts["agent_transfer_target"] == pytest.approx(transfer_success, abs=1e-9), record.what
+        assert record.parts["inventory_coverage"] == pytest.approx(coverage, abs=1e-9), record.what
+        # a seed's figure: the mean over the rows of the score of the English that seed's real vector chose
+        for seed in (0, 1, 2):
+            own = mean(worth(kept[chosen_index(seed, "real", i, len(kept))]) ** power for i in rows)
+            assert record.parts[f"seed_{seed}"] == pytest.approx(own, abs=1e-9), (record.what, seed)
+            if condition == "all" and place == "transfer" and measure == "agree":
+                seen["seed"].add(round(own, 6))
+        if condition == "all":
+            seen["in_round"].add(in_round_success)
+            seen["transfer"].add(transfer_success)
+            seen["coverage"].add(coverage)
+    # the test could fail: none of the figures is 0.0, the coverage is partial, and the three seeds differ
+    assert all(value > 0.0 for values in seen.values() for value in values)
+    assert 0.0 < min(seen["coverage"]) < 1.0
+    assert len(seen["seed"]) == 3
 
 
 def test_item_is_mean_over_contexts_and_seeds(world, monkeypatch, quick):
