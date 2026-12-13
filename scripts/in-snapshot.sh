@@ -49,9 +49,15 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR G
 git init --quiet "$snapshot"
 cd "$snapshot"
 if [ "$tool" = ruff ]; then
-    if ! out=$(UV_PROJECT_ENVIRONMENT=$venv uv sync --locked --check --offline --inexact --only-group dev 2>&1); then
+    # Without any UV_* variable or uv.toml, which can change what the check inspects (UV_NO_DEV=1 makes it check
+    # nothing) or what it expects (UV_PYTHON makes a correct environment look outdated).
+    unset_uv=()
+    for name in $(compgen -e); do case "$name" in UV_*) unset_uv+=(-u "$name") ;; esac; done
+    if ! out=$(env ${unset_uv[@]+"${unset_uv[@]}"} UV_PROJECT_ENVIRONMENT="$venv" \
+        uv sync --no-config --locked --check --offline --inexact --only-group dev 2>&1); then
         printf '%s\n' "$out" >&2
-        echo "in-snapshot.sh: the tools in $venv are not the ones the staged uv.lock pins; run \`just setup\`" >&2
+        echo "in-snapshot.sh: the tools in $venv are not the ones the staged uv.lock pins, or uv.lock does not" \
+            "match pyproject.toml; run \`just setup\` (after \`uv lock\` if pyproject.toml changed)" >&2
         exit 1
     fi
 fi

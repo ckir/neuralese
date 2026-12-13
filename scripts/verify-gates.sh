@@ -142,6 +142,9 @@ reset_tree
 add_dependency
 git add pyproject.toml
 expect_block "pre-commit: a staged dependency without a lock" "$drift" lefthook run pre-commit
+add_dependency
+git add pyproject.toml
+expect_block "pre-commit: a staged dependency without a lock (the ruff commands name uv lock)" "after \`uv lock\`" lefthook run pre-commit
 
 add_dependency
 uv lock --quiet || { echo "verify-gates: uv lock failed (network?), cannot plant an updated lock"; exit 2; }
@@ -182,6 +185,10 @@ git -C "$work/linked" add "$planted"
 expect_block "git commit in a linked worktree whose .venv is a broken symlink" "broken symlink" linked commit --quiet -m planted
 rm "$work/linked/.venv"
 reset_linked
+printf 'X = 1\n' > "$planted"
+git add "$planted"
+expect_pass "git commit with UV_PYTHON naming another Python (a correct environment)" env UV_PYTHON=3.12 git commit --quiet -m planted
+reset_tree
 environment_after_hooks=$(environment)
 
 # An environment whose ruff is not the one uv.lock pins (a stale .venv after switching branches, or a linked
@@ -193,6 +200,9 @@ skew="not the ones the staged uv.lock pins"
 printf 'X = 1\n' > "$planted"
 git add "$planted"
 expect_block "git commit with a stale environment (ruff $other, uv.lock pins $pinned)" "$skew" git commit --quiet -m planted
+printf 'X = 1\n' > "$planted"
+git add "$planted"
+expect_block "git commit with a stale environment and UV_NO_DEV=1" "$skew" env UV_NO_DEV=1 git commit --quiet -m planted
 printf 'X = 1\n' > "$work/linked/$planted"
 git -C "$work/linked" add "$planted"
 expect_block "git commit in a linked worktree using the main checkout's stale environment" "$skew" linked commit --quiet -m planted
