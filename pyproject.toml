@@ -7,6 +7,8 @@ name = "neuralese"
 version = "0.1.0"
 description = "Neuralese translator"
 requires-python = ">=3.12"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 dependencies = [
     "torch",
     "transformers",
