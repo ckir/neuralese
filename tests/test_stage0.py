@@ -2,6 +2,7 @@ import ctypes
 import dataclasses
 import hashlib
 import json
+import mmap
 import os
 import sys
 import types
@@ -82,15 +83,20 @@ def test_status_mb_reads_the_proc_status_fields():
 
 def test_status_mb_follows_the_memory_the_process_touches():
     # Megabytes on every platform: touching 256 MB raises resident memory by about that much, not by a
-    # thousandth (kB read as bytes) or a thousand times (bytes read as kB), and the high-water mark covers it.
+    # thousandth (kB read as bytes) or a thousand times (bytes read as kB). Unmapping it lowers resident memory
+    # again while the high-water mark still covers it, which a "peak" that echoed the current figure would not.
     before = stage0._status_mb("VmRSS")
     size = 256 * 1024 * 1024
-    block = bytearray(size)
+    block = mmap.mmap(-1, size)  # an anonymous mapping: close() gives it back to the system at once
     block[::4096] = b"\x01" * (size // 4096)  # one write per page makes every page resident
-    resident, high_water = stage0._status_mb("VmRSS"), stage0._status_mb("VmHWM")
-    del block
+    resident = stage0._status_mb("VmRSS")
+    block.close()
+    after, high_water = stage0._status_mb("VmRSS"), stage0._status_mb("VmHWM")
     assert 200 <= resident - before < 400
-    assert resident <= high_water < 64 * 1024
+    assert after <= resident - 200
+    # The kernel's counters are batched, so Linux's VmHWM can trail VmRSS by a few hundred kB (measured: 650.4
+    # against 650.6); a peak that echoed the current figure would trail it by the whole 256 MB.
+    assert resident - 16 <= high_water < 64 * 1024
 
 
 def test_status_mb_refuses_a_field_it_does_not_know():

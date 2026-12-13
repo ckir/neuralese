@@ -73,6 +73,13 @@ if sys.platform == "darwin":
         if field != "VmRSS":
             raise RuntimeError(f"no {field} memory figure on macOS")
         libc = ctypes.CDLL(None)
+        libc.task_info.argtypes = (  # task_name_t, task_flavor_t, task_info_t, mach_msg_type_number_t *
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.POINTER(_MachTaskBasicInfo),
+            ctypes.POINTER(ctypes.c_uint32),
+        )
+        libc.task_info.restype = ctypes.c_int32  # kern_return_t
         info = _MachTaskBasicInfo()
         count = ctypes.c_uint32(ctypes.sizeof(info) // 4)  # MACH_TASK_BASIC_INFO_COUNT, in natural_t
         task = ctypes.c_uint32.in_dll(libc, "mach_task_self_")
