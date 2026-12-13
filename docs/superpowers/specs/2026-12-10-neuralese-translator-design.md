@@ -351,6 +351,19 @@ target; the listener must pick it.
   results on the held-out relations are reported per relation.
 - **Outputs.** `thoughts translate` prints one line per layer; `--json` gives the readouts, strengths and
   control values as JSON.
+- **Build notes carried from earlier stages (2026-12-13 triage).** These are facts the stage 3 builder must
+  handle; none is a design change.
+  - Since the capstone fixes f067f90 and 6a71070, `category_examples` (`src/neuralese/thoughts/examples.py:54`)
+    picks different worked examples than the recorded stage 0 runs did, in 12 categories (among them
+    person-birthcity-cntry). Rebuild each prefix from the `example_uids` recorded in that run's stage 0 JSON;
+    never call `category_examples` again for a recorded run.
+  - `examples.py` has no public way to build prefixes from recorded uids: there is only `build_prefixes`,
+    which chooses its own examples, and `_line` is private. Stage 3 needs something like
+    `prefixes_from_uids(example_uids, pool)` sharing `_line`, followed by
+    `filters.accepted_names(q, prefix.two_step)`, dropping and counting pairs with an empty fact or answer name.
+  - In the pinned `TwoHopFact.csv` (sha 522d3764...), rows uid 129434, 129435 and 130667 carry the truncated
+    answer and first alias "National anthem of" (the real alias is "Nasyid al-Yaman al-wathani"), so each
+    answer matches its own prompt. Count and report them if they reach a survivor set; do not repair the file.
 
 ### Stage 4: thoughts, readable English (conditional)
 
