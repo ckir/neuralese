@@ -7,6 +7,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from neuralese.scoring.splits import split_of
 
@@ -112,7 +113,7 @@ def _round_of(game: str, number: int, row: dict, description: str) -> Round:
     clicked_canonical = 0
     for slot in _SLOTS:
         index = ("target", "distr1", "distr2").index(row[f"{slot}Status"])
-        canonical[index] = tuple(int(row[f"{slot}Col{part}"]) for part in "HSL")
+        canonical[index] = cast(Colour, tuple(int(row[f"{slot}Col{part}"]) for part in "HSL"))
         if slot == "click":
             clicked_canonical = index
     order = sorted(range(3), key=lambda i: hashlib.sha256(f"round:{game}:{number}:{i}".encode()).hexdigest())
@@ -120,7 +121,7 @@ def _round_of(game: str, number: int, row: dict, description: str) -> Round:
         game=game,
         number=number,
         condition=row["condition"],
-        colours=tuple(canonical[i] for i in order),
+        colours=cast(tuple[Colour, Colour, Colour], tuple(canonical[i] for i in order)),
         target=order.index(0),
         clicked=order.index(clicked_canonical),
         human_correct=row["clickStatus"] == "target",

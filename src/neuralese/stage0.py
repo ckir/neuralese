@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -74,7 +74,7 @@ class PhaseLog:
             os.fsync(handle.fileno())
 
     @contextmanager
-    def phase(self, name: str) -> Iterator[None]:
+    def phase(self, name: str) -> Generator[None]:
         """On entry writes the "start" line, on exit (even by an exception) the "end" line."""
         self._write({"phase": name, "event": "start", "rss_mb": _status_mb("VmRSS")})
         began = time.perf_counter()

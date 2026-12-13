@@ -392,7 +392,7 @@ def _score(root: Path, *, final: bool, as_json: bool) -> int:
     }
     corpus = load_corpus(corpus_path())
     agents_remedy = f"{TRAIN_COMMAND} --step agents"
-    part_records = {
+    part_records: dict[str, object] = {
         "agents": [
             _stored_record(root / f"agents-seed{seed}.pt", agent_record(seed), agents_remedy)
             for seed in settings.agent_seeds
@@ -492,7 +492,9 @@ def _parse_round(text: str, *, settings: Settings) -> tuple[dict, tuple, int, st
         raise InputError(f"target is {target}; it must be 0, 1 or 2")
     triple = tuple(tuple(colour) for colour in colours)
     labs = to_lab(torch.tensor(triple))
-    distance = {(i, j): float(ciede2000(labs[i], labs[j])) for i, j in ((0, 1), (0, 2), (1, 2))}
+    distance: dict[tuple[int, ...], float] = {
+        (i, j): float(ciede2000(labs[i], labs[j])) for i, j in ((0, 1), (0, 2), (1, 2))
+    }
     for (i, j), apart in distance.items():
         if apart < settings.same_colour_below:
             raise InputError(

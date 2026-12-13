@@ -6,9 +6,10 @@ embeddings), layer k is the output of block k (counting blocks from 1), and the 
 the output of the last block before the final norm.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Any, cast
 
 import torch
 from torch import nn
@@ -68,7 +69,9 @@ def load_model(key: str, number_format: str, *, device: str = "auto") -> LoadedM
         model = AutoModelForCausalLM.from_pretrained(
             model_id, revision=revision, dtype=_DTYPES[number_format], cache_dir=cache
         )
-        tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision, cache_dir=cache)
+        tokenizer = cast(
+            PreTrainedTokenizerFast, AutoTokenizer.from_pretrained(model_id, revision=revision, cache_dir=cache)
+        )
     except OSError as reason:
         raise ModelUnavailable(
             f"{model_id} at {revision} could not be loaded: {reason}. Check the network; "
@@ -96,18 +99,18 @@ def gpu_report(lm: LoadedModel) -> dict:
 def _blocks(model: nn.Module) -> nn.ModuleList:
     name = type(model).__name__
     if name == "Qwen2ForCausalLM":
-        return model.model.layers
+        return cast(Any, model).model.layers
     if name == "GPTNeoXForCausalLM":
-        return model.gpt_neox.layers
+        return cast(Any, model).gpt_neox.layers
     raise NotImplementedError(f"model class {name} is not supported (need Qwen2ForCausalLM or GPTNeoXForCausalLM)")
 
 
 def _final_norm(model: nn.Module) -> nn.Module:
     name = type(model).__name__
     if name == "Qwen2ForCausalLM":
-        return model.model.norm
+        return cast(Any, model).model.norm
     if name == "GPTNeoXForCausalLM":
-        return model.gpt_neox.final_layer_norm
+        return cast(Any, model).gpt_neox.final_layer_norm
     raise NotImplementedError(f"model class {name} is not supported (need Qwen2ForCausalLM or GPTNeoXForCausalLM)")
 
 
@@ -130,16 +133,17 @@ def _block_input(args: tuple, kwargs: dict) -> torch.Tensor:
 @contextmanager
 def _hooks(
     lm: LoadedModel, on_input: Callable | None, on_output: Callable[[int, torch.Tensor], torch.Tensor | None]
-) -> Iterator[None]:
+) -> Generator[None]:
     """Run the body with `on_input` on the first block's input and `on_output(k, out)` on block k's output.
 
     A callback may return a replacement tensor; returning None leaves the value alone.
     """
     blocks = _blocks(lm.model)
     handles = []
+    input_hook = cast(Callable, on_input)  # pre_hook is registered only when on_input is not None
 
     def pre_hook(module, args, kwargs):
-        replacement = on_input(_block_input(args, kwargs))
+        replacement = input_hook(_block_input(args, kwargs))
         if replacement is None:
             return None
         if args:
@@ -189,7 +193,7 @@ def capture(lm: LoadedModel, prompt: str) -> Capture:
     return Capture(
         input_ids=input_ids[0],
         offsets=offsets,
-        vectors=torch.stack(seen),
+        vectors=torch.stack(cast(list[torch.Tensor], seen)),
         logits_last=logits[0, -1],
     )
 

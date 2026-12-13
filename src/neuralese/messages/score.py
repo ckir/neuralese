@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import uuid
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -249,7 +250,7 @@ def score_split(
         declined = {
             kind: torch.stack([best[seed][kind].to(torch.float64) > round_cutoff for seed in seeds]) for kind in KINDS
         }  # [seeds, rounds]
-        english: dict[str, dict[int, list[str | None]]] = {
+        english: dict[str, dict[int, Sequence[str | None]]] = {
             "real": {},
             "random_direction": {},
             "unrelated": {},

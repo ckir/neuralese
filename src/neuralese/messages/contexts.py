@@ -1,7 +1,7 @@
 """Keyed random generators and generated contexts: a target colour with two distractors."""
 
 import hashlib
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
@@ -40,7 +40,7 @@ def _candidate_lab() -> torch.Tensor:
 
 
 @contextmanager
-def torch_threads(count: int) -> Iterator[None]:
+def torch_threads(count: int) -> Generator[None]:
     """Run the block with `count` intra-op threads, then restore the previous count, also on an error."""
     saved = torch.get_num_threads()
     torch.set_num_threads(count)
@@ -51,7 +51,7 @@ def torch_threads(count: int) -> Iterator[None]:
 
 
 @contextmanager
-def single_thread() -> Iterator[None]:
+def single_thread() -> Generator[None]:
     """Run the block with one intra-op thread (tiny tensors do not pay for eight), then restore the count."""
     with torch_threads(1):
         yield
