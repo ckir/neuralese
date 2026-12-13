@@ -1,23 +1,47 @@
 # Git hooks. Install once with `just setup` (or `lefthook install`).
-# pre-commit stays fast (well under 2 s): check-only, staged files only.
-# pre-push adds the type check (a few seconds); the full test suite runs in `just check` and CI.
+#
+# A hook can only read files on disk, but a commit is what is in the index and a push is what is committed.
+# So each check either reads the staged/committed content itself, or first refuses when the files it reads
+# differ from what is being committed or pushed (stage or stash the rest, then retry). CI (ci.yml) checks
+# the pushed commit itself and is the authority; these hooks are the fast early warning.
+# pre-commit stays well under 2 s; pre-push adds the type check (a few seconds); the full test suite runs in
+# `just check` and CI. `uv run --frozen` never rewrites uv.lock from a hook.
 
 pre-commit:
   parallel: true
   commands:
+    staged-is-what-is-checked:
+      glob: "{*.py,pyproject.toml}"
+      run: |
+        partial=$(git diff --name-only -- {staged_files})
+        if [ -n "$partial" ]; then
+          echo "these staged files also have unstaged changes, so the hooks would check the wrong content:"
+          echo "$partial"
+          exit 1
+        fi
     ruff-check:
-      glob: "*.py"
-      run: uv run ruff check --force-exclude {staged_files}
+      glob: "{*.py,pyproject.toml}"
+      run: uv run --frozen ruff check --force-exclude {staged_files}
     ruff-format:
       glob: "*.py"
-      run: uv run ruff format --check --force-exclude {staged_files}
+      run: uv run --frozen ruff format --check --force-exclude {staged_files}
     secrets:
       run: gitleaks git --staged --no-banner --redact --verbose .
     lock:
       glob: "{pyproject.toml,uv.lock}"
-      run: uv lock --check
+      # The staged pyproject.toml and uv.lock, not the files on disk.
+      run: |
+        d=$(mktemp -d)
+        trap 'rm -rf "$d"' EXIT
+        git show :pyproject.toml > "$d/pyproject.toml" && git show :uv.lock > "$d/uv.lock" && uv lock --check --project "$d"
 
 pre-push:
   commands:
     types:
-      run: uv run ty check
+      # ty reads src/ and pyproject.toml on disk, so they must be exactly the commit being pushed (HEAD).
+      run: |
+        if ! git diff --quiet HEAD -- src pyproject.toml || [ -n "$(git ls-files --others --exclude-standard -- src)" ]; then
+          echo "src/ or pyproject.toml differs from HEAD; commit or stash it so the type check sees what you push"
+          exit 1
+        fi
+        uv run --frozen ty check

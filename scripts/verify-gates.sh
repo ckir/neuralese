@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # Prove that every gate blocks what it exists to block.
 #
-# Works in a throwaway git worktree of HEAD with its own virtual environment, so the checkout you are
-# working in is never touched. For each gate it first checks the gate PASSES on the clean tree (a gate
-# that already fails proves nothing when it fails again), then plants one violation, runs the gate the
-# way `just` and the git hooks run it, and requires that it FAILS and names the planted violation.
+# Works in a throwaway CLONE of HEAD (its own .git: planted objects and installed hooks never reach this
+# repository) with its own virtual environment. For each gate it first checks the gate PASSES on the clean
+# tree (a gate that already fails proves nothing when it fails again), then plants one violation, runs the
+# gate the way `just` and the git hooks run it, and requires that it FAILS and names the planted violation.
 # A planted secret is generated at run time, so no secret-shaped text is ever committed here.
 set -uo pipefail
 
 repo=$(git rev-parse --show-toplevel)
+head=$(git -C "$repo" rev-parse HEAD)
 work=$(mktemp -d "${TMPDIR:-/tmp}/verify-gates.XXXXXX")
 tree="$work/tree"
-cleanup() {
-    git -C "$repo" worktree remove --force "$tree" >/dev/null 2>&1
-    rm -rf "$work"
-}
-trap cleanup EXIT
+trap 'rm -rf "$work"' EXIT
 
-git -C "$repo" worktree add --quiet --detach "$tree" HEAD
+git clone --quiet "$repo" "$tree"
 cd "$tree" || exit 2
+git checkout --quiet --detach "$head"
+git config user.name verify-gates
+git config user.email verify-gates@example.invalid
 export UV_PROJECT_ENVIRONMENT="$work/venv"
 uv sync --locked --quiet || { echo "verify-gates: uv sync failed"; exit 2; }
 
@@ -26,10 +26,10 @@ failures=0
 pass() { printf '  ok    %s\n' "$1"; }
 fail() { printf '  FAIL  %s\n' "$1"; failures=$((failures + 1)); }
 
+# Back to the clean commit: unstage first, so a staged new file is untracked before git clean runs.
 reset_tree() {
-    git checkout --quiet -- .
+    git reset --quiet --hard "$head"
     git clean -fdq
-    git reset --quiet
 }
 
 # expect_pass <label> <command...>: the gate passes on the clean tree.
@@ -54,14 +54,18 @@ expect_block() {
 }
 
 planted=src/neuralese/_planted_violation.py
+add_dependency() { sed -i 's/^dependencies = \[/dependencies = [\n    "six",/' pyproject.toml; }
+drift="needs to be updated"   # uv's own words for a lock that does not match pyproject.toml
 
 echo "Clean tree:"
 expect_pass "just lock" just lock
 expect_pass "just lint" just lint
 expect_pass "just types" just types
 expect_pass "just secrets" just secrets
+expect_pass "pre-commit hook (nothing staged)" lefthook run pre-commit
+expect_pass "pre-push hook" lefthook run pre-push
 
-echo "Planted violations:"
+echo "Planted violations, just:"
 printf 'import os\n' > "$planted"
 expect_block "lint: an unused import" "F401" just lint
 
@@ -77,29 +81,59 @@ expect_block "format: unformatted code" "_planted_violation.py" just lint
 printf 'X: int = "a"\n' > "$planted"
 expect_block "types: a str assigned to an int" "invalid-assignment" just types
 
-sed -i 's/^dependencies = \[/dependencies = [\n    "six",/' pyproject.toml
-expect_block "lock: a dependency added without locking" "lock" just lock
+add_dependency
+expect_block "lock: a dependency added without locking" "$drift" just lock
+
+add_dependency
+expect_block "tests: run with an unlocked dependency" "$drift" just test tests/test_pins.py
 
 printf 'def test_planted_failure():\n    assert 1 == 2\n' > tests/test_zz_planted.py
 expect_block "tests: a failing test" "test_planted_failure" just test tests/test_zz_planted.py
 
+echo "Planted violations, git hooks:"
 token="ghp_$(head -c 4096 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 36)"
 printf 'TOKEN = "%s"\n' "$token" > "$planted"
 git add "$planted"
-expect_block "pre-commit hook: a staged secret" "github-pat" lefthook run pre-commit
+expect_block "pre-commit: a staged secret" "github-pat" lefthook run pre-commit
 
 printf 'import os\n' > "$planted"
 git add "$planted"
-expect_block "pre-commit hook: a staged lint error" "F401" lefthook run pre-commit
+expect_block "pre-commit: a staged lint error" "F401" lefthook run pre-commit
 
-# `just secrets` scans committed history, so plant the secret in a throwaway repository, not this one.
-leak="$work/leak"
-git init --quiet "$leak"
-cp justfile "$leak/"
-printf 'TOKEN = "%s"\n' "$token" > "$leak/config.py"
-git -C "$leak" add config.py justfile
-git -C "$leak" -c user.name=verify -c user.email=verify@example.invalid commit --quiet -m planted
-expect_block "secrets: a committed secret in the history" "github-pat" just --justfile "$leak/justfile" --working-directory "$leak" secrets
+printf 'X = {  "a":1}\n' > "$planted"
+git add "$planted"
+expect_block "pre-commit: a staged unformatted file" "_planted_violation.py" lefthook run pre-commit
+
+printf 'import os\n' > "$planted"
+git add "$planted"
+printf 'X = 1\n' > "$planted"
+expect_block "pre-commit: a staged error hidden by an unstaged fix" "_planted_violation.py" lefthook run pre-commit
+
+add_dependency
+git add pyproject.toml
+expect_block "pre-commit: a staged dependency without a lock" "$drift" lefthook run pre-commit
+
+add_dependency
+uv lock --quiet
+git add pyproject.toml
+expect_block "pre-commit: a staged dependency whose new lock is not staged" "$drift" lefthook run pre-commit
+
+printf 'X: int = "a"\n' > "$planted"
+git add "$planted"
+git commit --quiet --no-verify -m planted
+expect_block "pre-push: a committed type error" "invalid-assignment" lefthook run pre-push
+
+printf 'X: int = "a"\n' > "$planted"
+git add "$planted"
+git commit --quiet --no-verify -m planted
+printf 'X: int = 1\n' > "$planted"
+expect_block "pre-push: a committed type error hidden by an uncommitted fix" "differs from HEAD" lefthook run pre-push
+
+echo "Planted violations, history:"
+printf 'TOKEN = "%s"\n' "$token" > "$planted"
+git add "$planted"
+git commit --quiet --no-verify -m planted
+expect_block "secrets: a committed secret in the history" "github-pat" just secrets
 
 if [ "$failures" -gt 0 ]; then
     echo "verify-gates: $failures check(s) failed"
