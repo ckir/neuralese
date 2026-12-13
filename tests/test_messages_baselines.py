@@ -146,6 +146,27 @@ def test_neighbours_for_the_largest_k_hold_the_neighbours_of_every_smaller_k(mon
         assert baselines.vote(pool, big_sim, big_idx, k) == direct(pool, queries, k)
 
 
+def test_vote_spans_several_chunks(monkeypatch):
+    """`vote` handles _VOTE_CHUNK rows at a time: every row gets a winner, including the rows after the first chunk."""
+    monkeypatch.setattr(baselines, "_VOTE_CHUNK", 2)  # 5 rows are three chunks: 2 + 2 + 1
+    # Hand derivation, k=1 (the winner is the description of the single nearest pool message by cosine):
+    # pool messages b=(1,0), a=(0.8,0.6), a=(0.6,0.8), c=(-1,0). Queries and their nearest message:
+    #   (1,0) -> b (cos 1.0);  (0.8,0.6) -> a (the pool's own, 1.0);  (0.6,0.8) -> a (own, 1.0);
+    #   (-1,0) -> c (own, 1.0);  (1,0) -> b again.
+    pool = pool_of([[1.0, 0.0], [0.8, 0.6], [0.6, 0.8], [-1.0, 0.0]], ["b", "a", "a", "c"])
+    queries = torch.tensor([[1.0, 0.0], [0.8, 0.6], [0.6, 0.8], [-1.0, 0.0], [1.0, 0.0]])
+    expected = ["b", "a", "a", "c", "b"]
+    assert direct(pool, queries, 1) == expected
+    # k=3 for the query (-1,0) in the last-but-one row (second chunk): neighbours c (1.0), a (-0.6), a (-0.8):
+    # "a" has 2 votes against c's 1, so "a" wins whatever the nearest is.
+    assert direct(pool, queries, 3)[3] == "a"
+    # the last row alone sits in the third chunk: one winner for it, the same as when it is the only query
+    assert direct(pool, queries[4:], 1) == ["b"]
+    # the same call with the default chunk gives the same winners
+    monkeypatch.setattr(baselines, "_VOTE_CHUNK", 1024)
+    assert direct(pool, queries, 1) == expected
+
+
 def test_direct_runs_in_inference_mode_and_checks_its_arguments():
     pool = pool_of([[1.0, 0.0], [0.0, 1.0]], ["a", "b"])
     seen = []
