@@ -4,6 +4,7 @@ import json
 import os
 import sys
 from dataclasses import asdict, replace
+from pathlib import Path
 
 import pytest
 import torch
@@ -843,6 +844,51 @@ def test_the_final_set_is_flushed_before_the_rename(tmp_path, monkeypatch):
     # every record, the verdict and the part directory
     assert events[:rename_at].count("fsync") >= len(records) + 1 + directories
     assert events[rename_at + 1 :] == ["fsync"] * directories  # the scores directory
+
+
+def test_the_final_set_flushes_each_of_its_files_and_its_directory_before_the_rename(tmp_path, monkeypatch):
+    # Which paths, not how many: a count passes when one file is skipped and another flushed twice.
+    scores = tmp_path / "scores"
+    records = stub_records(split="test")
+    events = []
+    real_flush, real_rename = score._fsync, os.rename
+
+    def flush(path):
+        events.append(("flush", Path(path).name))
+        real_flush(path)
+
+    def rename(source, destination):
+        events.append(("rename", Path(source).name))
+        return real_rename(source, destination)
+
+    monkeypatch.setattr(score, "_fsync", flush)
+    monkeypatch.setattr(score.os, "rename", rename)
+    write_final_set(scores, records, verdict_of(records))
+    rename_at = [kind for kind, _ in events].index("rename")
+    part = events[rename_at][1]
+    written = sorted(p.name for p in (scores / "final").iterdir())
+    assert len(written) == len(records) + 1  # every record and the verdict
+    assert sorted(name for _, name in events[:rename_at]) == sorted([*written, part])
+    assert events[rename_at + 1 :] == [("flush", "scores")]
+
+
+def test_a_failed_flush_closes_its_file_and_leaves_no_final_set(tmp_path, monkeypatch):
+    # An open handle left behind would also stop the .part directory being removed on Windows.
+    scores = tmp_path / "scores"
+    records = stub_records(split="test")
+    flushed = []
+
+    def fsync(descriptor):
+        flushed.append(descriptor)
+        raise OSError(errno.EIO, "the disk went away")
+
+    monkeypatch.setattr(score.os, "fsync", fsync)
+    with pytest.raises(OSError, match="the disk went away"):
+        write_final_set(scores, records, verdict_of(records))
+    assert len(flushed) == 1
+    with pytest.raises(OSError):  # EBADF: _fsync closed it
+        os.fstat(flushed[0])
+    assert list(scores.iterdir()) == []
 
 
 def test_other_rename_errors_are_not_final_exists(tmp_path, monkeypatch):

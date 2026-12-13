@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proves on THIS platform that `just setup` and `just check` work and that the installed pre-commit hook passes a
-# clean commit, blocks a lint error (staged, through `git commit -a`, and in a linked worktree) and stops on an
-# environment whose ruff is not the one uv.lock pins.
+# clean commit, blocks a lint error (staged, through `git commit -a`, in a linked worktree, and with
+# UV_PROJECT_ENVIRONMENT naming the environment) and stops on an environment whose ruff is not the one uv.lock pins.
 # CI runs it on Windows (Git Bash, which is what lefthook runs hooks with there) and macOS (platforms.yml); the
 # fuller scripts/verify-gates.sh is Linux-only (GNU sed and find, symlinks).
 #
@@ -76,6 +76,14 @@ printf 'X = 3\n' > "$work/linked/$planted"
 git -C "$work/linked" add "$planted"
 expect_pass "git commit of a clean file in a linked worktree" git -C "$work/linked" commit --quiet -m proof
 git worktree remove --force "$work/linked"
+
+# UV_PROJECT_ENVIRONMENT in the platform's own absolute form (a drive-letter path on Windows) names the environment
+# the hook uses: F401 is named only if ruff ran from it.
+if command -v cygpath >/dev/null 2>&1; then env_path=$(cygpath -w "$PWD/.venv"); else env_path=$PWD/.venv; fi
+printf 'import os\n' > "$planted"
+git add "$planted"
+expect_block "git commit of a staged lint error with UV_PROJECT_ENVIRONMENT=$env_path" "F401" \
+    env UV_PROJECT_ENVIRONMENT="$env_path" git commit --quiet -m proof
 
 if [ -d .venv/Scripts ]; then bindir=.venv/Scripts; else bindir=.venv/bin; fi
 pinned=$("$bindir/ruff" --version | cut -d' ' -f2)

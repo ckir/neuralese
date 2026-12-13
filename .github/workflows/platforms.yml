@@ -6,7 +6,9 @@ name: platforms
 on:
   push:
     branches: [main]
-    paths:
+    paths: # the product too: its tests run on Windows and macOS here, and nowhere else
+      - src/**
+      - tests/**
       - scripts/**
       - lefthook.yml
       - justfile
@@ -15,7 +17,9 @@ on:
       - .gitattributes
       - .github/workflows/platforms.yml
   pull_request:
-    paths:
+    paths: # the product too: its tests run on Windows and macOS here, and nowhere else
+      - src/**
+      - tests/**
       - scripts/**
       - lefthook.yml
       - justfile
