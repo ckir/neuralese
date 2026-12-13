@@ -142,6 +142,30 @@ def test_msgTime_must_be_finite(tmp_path):
         load_corpus(corpus_with(tmp_path, bad))
 
 
+@pytest.mark.parametrize("value", ["1.5", "abc"])
+def test_roundNum_must_be_an_integer(tmp_path, value):
+    def bad(rows):
+        rows[0]["roundNum"] = value
+
+    # without the layout check, `int(row["roundNum"])` in load_corpus would raise a bare ValueError instead
+    with pytest.raises(CorpusLayoutError, match="roundNum") as caught:
+        load_corpus(corpus_with(tmp_path, bad))
+    assert repr(value) in str(caught.value) and "row 1" in str(caught.value)
+
+
+def test_outcome_must_be_a_known_value(tmp_path):
+    def bad(rows):
+        # change every row of round 1 so the "round fields differ between rows" check cannot be what rejects it
+        same_round = [row for row in rows if (row["gameid"], row["roundNum"]) == (rows[0]["gameid"], rows[0]["roundNum"])]
+        assert same_round and same_round[0] is rows[0]
+        for row in same_round:
+            row["outcome"] = "maybe"
+
+    with pytest.raises(CorpusLayoutError, match="outcome") as caught:
+        load_corpus(corpus_with(tmp_path, bad))
+    assert "'maybe'" in str(caught.value) and "row 1" in str(caught.value)
+
+
 def test_normalise():
     assert normalise("  The DARKER-blue one!! ") == "the darker blue one"
     assert normalise("Mint green.") == "mint green"
