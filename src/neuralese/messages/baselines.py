@@ -62,7 +62,9 @@ def neighbours(pool: DirectPool, queries: torch.Tensor, k: int) -> tuple[torch.T
     if size == 0:
         raise ValueError("the direct pool is empty")
     if queries.ndim != 2 or queries.shape[1] != pool.vectors.shape[1]:
-        raise ValueError(f"the queries must have the pool's width {pool.vectors.shape[1]}, got shape {tuple(queries.shape)}")
+        raise ValueError(
+            f"the queries must have the pool's width {pool.vectors.shape[1]}, got shape {tuple(queries.shape)}"
+        )
     wanted = min(k, size)
     unit_pool = torch.nn.functional.normalize(pool.vectors, dim=1)
     unit_queries = torch.nn.functional.normalize(queries, dim=1)
@@ -76,7 +78,9 @@ def neighbours(pool: DirectPool, queries: torch.Tensor, k: int) -> tuple[torch.T
         taken = above | (tied & (tied.cumsum(dim=1) <= room))
         rows = taken.nonzero()[:, 1].reshape(-1, wanted)  # each row has exactly `wanted` True; in pool order
         values = similarity.gather(1, rows)
-        order = values.sort(dim=1, descending=True, stable=True).indices  # stable: equal similarities stay in pool order
+        order = values.sort(
+            dim=1, descending=True, stable=True
+        ).indices  # stable: equal similarities stay in pool order
         similarities.append(values.gather(1, order))
         indices.append(rows.gather(1, order))
     return torch.cat(similarities), torch.cat(indices)
@@ -100,7 +104,9 @@ def vote(pool: DirectPool, similarities: torch.Tensor, indices: torch.Tensor, k:
         nearness = similarities[part, :k]
         same = heard[:, :, None] == heard[:, None, :]  # [n, k, k]
         votes = same.sum(dim=2)
-        best = torch.where(same, nearness[:, None, :], -torch.inf).max(dim=2).values  # best neighbour of the same description
+        best = (
+            torch.where(same, nearness[:, None, :], -torch.inf).max(dim=2).values
+        )  # best neighbour of the same description
         contenders = votes == votes.max(dim=1, keepdim=True).values
         best = torch.where(contenders, best, -torch.inf)
         contenders &= best == best.max(dim=1, keepdim=True).values

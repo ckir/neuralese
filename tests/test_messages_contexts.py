@@ -62,9 +62,10 @@ def test_generated_contexts_are_keyed():
 def test_key_generator_seeds_from_the_hash():
     seed = int(hashlib.sha256(b"some key").hexdigest()[:16], 16)
     expected = torch.Generator().manual_seed(seed)
-    assert torch.randint(0, 1000, (5,), generator=key_generator("some key")).tolist() == torch.randint(
-        0, 1000, (5,), generator=expected
-    ).tolist()
+    assert (
+        torch.randint(0, 1000, (5,), generator=key_generator("some key")).tolist()
+        == torch.randint(0, 1000, (5,), generator=expected).tolist()
+    )
 
 
 def test_round_contexts_translate_starts_with_the_round():
@@ -160,16 +161,22 @@ def test_draw_uses_to_lab_for_other_batch_sizes(monkeypatch):
     monkeypatch.setattr(contexts, "to_lab", spy)
     settings = replace(SETTINGS, candidate_batch=100)
     first = contexts._draw(
-        key_generator("other-size"), lambda labs: torch.ones(len(labs), dtype=torch.bool),
-        target=TARGET, condition="far", settings=settings,
+        key_generator("other-size"),
+        lambda labs: torch.ones(len(labs), dtype=torch.bool),
+        target=TARGET,
+        condition="far",
+        settings=settings,
     )
     assert seen == [(100, 3)]
     assert first[2] == 50
     # at the table's own batch size `to_lab` is not called on the candidates
     seen.clear()
     contexts._draw(
-        key_generator("table-size"), lambda labs: torch.ones(len(labs), dtype=torch.bool),
-        target=TARGET, condition="far", settings=SETTINGS,
+        key_generator("table-size"),
+        lambda labs: torch.ones(len(labs), dtype=torch.bool),
+        target=TARGET,
+        condition="far",
+        settings=SETTINGS,
     )
     assert seen == []
 
@@ -225,7 +232,9 @@ def _reference_round_contexts(round, kind, *, settings):
     own = [Context(round.colours, round.target)] if kind == "translate" else []
     count = settings.translate_contexts - 1 if kind == "translate" else settings.transfer_contexts
     target = round.colours[round.target]
-    return own + [_reference_generate_context(target, round.condition, generator, settings=settings) for _ in range(count)]
+    return own + [
+        _reference_generate_context(target, round.condition, generator, settings=settings) for _ in range(count)
+    ]
 
 
 def synthetic_rounds(count: int = 90) -> list[Round]:

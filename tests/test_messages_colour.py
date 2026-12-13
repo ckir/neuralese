@@ -53,8 +53,12 @@ def test_ciede2000_mean_hue_wraps_when_the_hue_sum_reaches_360():
 
 def test_ciede2000_is_symmetric_and_zero_on_equal_colours():
     generator = torch.Generator().manual_seed(0)
-    first = torch.rand(200, 3, generator=generator, dtype=torch.float64) * torch.tensor([100.0, 200.0, 200.0]) - torch.tensor([0.0, 100.0, 100.0])
-    second = torch.rand(200, 3, generator=generator, dtype=torch.float64) * torch.tensor([100.0, 200.0, 200.0]) - torch.tensor([0.0, 100.0, 100.0])
+    first = torch.rand(200, 3, generator=generator, dtype=torch.float64) * torch.tensor(
+        [100.0, 200.0, 200.0]
+    ) - torch.tensor([0.0, 100.0, 100.0])
+    second = torch.rand(200, 3, generator=generator, dtype=torch.float64) * torch.tensor(
+        [100.0, 200.0, 200.0]
+    ) - torch.tensor([0.0, 100.0, 100.0])
     assert torch.allclose(ciede2000(first, second), ciede2000(second, first), atol=1e-9)
     assert torch.equal(ciede2000(first, first), torch.zeros(200, dtype=torch.float64))
     # broadcasting: one colour against many
@@ -149,7 +153,9 @@ def test_condition_of_examples():
     assert condition_of(far, 0, settings=settings) == "far"
     assert condition_of(close, 1, settings=settings) == "close"
     assert condition_of(split, 0, settings=settings) == "split"
-    assert condition_of(split, 2, settings=settings) is None  # both target pairs far but the other two close: none of the three
+    assert (
+        condition_of(split, 2, settings=settings) is None
+    )  # both target pairs far but the other two close: none of the three
     assert condition_of(neither, 0, settings=settings) is None
 
 

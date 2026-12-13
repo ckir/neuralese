@@ -76,9 +76,7 @@ def test_mismatch_raises_and_leaves_nothing(tmp_path):
 
 def test_interrupted_download_leaves_nothing_and_retries(tmp_path):
     with pytest.raises(fetch.FetchError) as e:
-        fetch.fetch_pinned(
-            URL, GOOD_SHA, "model.bin", opener=lambda url: BrokenStream(PAYLOAD)
-        )
+        fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=lambda url: BrokenStream(PAYLOAD))
     assert URL in str(e.value)
     assert list(tmp_path.iterdir()) == []
     path = fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=good_opener)
@@ -94,9 +92,7 @@ class TruncatedStream(io.BytesIO):
 
 def test_http_protocol_error_raises_fetch_error_and_leaves_nothing(tmp_path):
     with pytest.raises(fetch.FetchError) as e:
-        fetch.fetch_pinned(
-            URL, GOOD_SHA, "model.bin", opener=lambda url: TruncatedStream(PAYLOAD)
-        )
+        fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=lambda url: TruncatedStream(PAYLOAD))
     assert URL in str(e.value)
     assert list(tmp_path.iterdir()) == []
 
@@ -119,9 +115,7 @@ def test_corrupt_cached_file_is_replaced(tmp_path):
 
 def test_stalled_download_raises_fetch_error_and_leaves_nothing(tmp_path):
     with pytest.raises(fetch.FetchError) as e:
-        fetch.fetch_pinned(
-            URL, GOOD_SHA, "model.bin", opener=lambda url: StalledStream(PAYLOAD)
-        )
+        fetch.fetch_pinned(URL, GOOD_SHA, "model.bin", opener=lambda url: StalledStream(PAYLOAD))
     assert URL in str(e.value)
     assert "timed out" in str(e.value)
     assert list(tmp_path.iterdir()) == []

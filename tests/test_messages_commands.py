@@ -233,8 +233,13 @@ def test_train_all_recovers_from_a_corrupt_gates_file(setup):
 
 @pytest.mark.parametrize(
     "error",
-    [FetchError("download failed"), CorpusLayoutError("column x: bad"), RecordError("part is missing. Run: y"),
-     FinalExistsError("final exists"), ContextError("no context")],
+    [
+        FetchError("download failed"),
+        CorpusLayoutError("column x: bad"),
+        RecordError("part is missing. Run: y"),
+        FinalExistsError("final exists"),
+        ContextError("no context"),
+    ],
 )
 def test_known_errors_are_one_line_exit_3(setup, monkeypatch, capsys, error):
     def failing():
@@ -306,14 +311,10 @@ def test_translator_needs_the_agents_gate_too(setup, capsys):
     capsys.readouterr()
     assert train(setup, "translator") == 3
     assert "agents" in capsys.readouterr().err
-    (setup / "messages" / "gates.json").write_text(
-        json.dumps({**gates_of(setup), "agents": {"passed": False}})
-    )
+    (setup / "messages" / "gates.json").write_text(json.dumps({**gates_of(setup), "agents": {"passed": False}}))
     assert train(setup, "translator") == 3
     assert "agents" in capsys.readouterr().err
-    (setup / "messages" / "gates.json").write_text(
-        json.dumps({**gates_of(setup), "agents": {"passed": True}})
-    )
+    (setup / "messages" / "gates.json").write_text(json.dumps({**gates_of(setup), "agents": {"passed": True}}))
     capsys.readouterr()
     assert train(setup, "translator") == 3  # both gates read as passed, but no agent was ever trained
     err = capsys.readouterr().err
@@ -631,8 +632,13 @@ def test_the_translator_step_hands_calibrate_the_translators_own_parts(ready, mo
 
     def spy(dev_rounds, agents, listener, vocabulary, half_a_rounds, train_rounds, *, settings):
         seen.update(
-            dev=dev_rounds, agents=agents, listener=listener, vocabulary=vocabulary, half_a=half_a_rounds,
-            train=train_rounds, settings=settings,
+            dev=dev_rounds,
+            agents=agents,
+            listener=listener,
+            vocabulary=vocabulary,
+            half_a=half_a_rounds,
+            train=train_rounds,
+            settings=settings,
         )
         return canned_calibration()
 
@@ -647,15 +653,18 @@ def test_the_translator_step_hands_calibrate_the_translators_own_parts(ready, mo
     assert sorted(seen["agents"]) == [0, 1, 2]
     for seed, (speaker, listener) in seen["agents"].items():
         assert isinstance(speaker, Speaker) and isinstance(listener, AgentListener)
-        again = load_agents(
-            root / f"agents-seed{seed}.pt", commands.agent_record(seed), settings=TINY, remedy="x"
-        )[1]
+        again = load_agents(root / f"agents-seed{seed}.pt", commands.agent_record(seed), settings=TINY, remedy="x")[1]
         assert all(torch.equal(a, b) for a, b in zip(listener.state_dict().values(), again.state_dict().values()))
     translators, vocabulary = load_listener(
-        root / "listener-translator.pt", commands.listener_record("translator's listener", 10, "A"), settings=TINY, remedy="x"
+        root / "listener-translator.pt",
+        commands.listener_record("translator's listener", 10, "A"),
+        settings=TINY,
+        remedy="x",
     )
     assert isinstance(seen["listener"], HumanListener) and seen["vocabulary"] == vocabulary
-    assert torch.equal(seen["listener"].encode_text(["red"]), translators.encode_text(["red"]))  # not the scoring listener
+    assert torch.equal(
+        seen["listener"].encode_text(["red"]), translators.encode_text(["red"])
+    )  # not the scoring listener
     scoring, _ = load_listener(
         root / "listener-scoring.pt", commands.listener_record("scoring listener", 20, "B"), settings=TINY, remedy="x"
     )
@@ -809,7 +818,10 @@ def test_translator_json_is_replaced_atomically_and_its_record_comes_last(ready,
     monkeypatch.setattr(commands.records, "write_record", spy_write)
     assert train(ready, "translator") == 0
     assert replaced == [True]  # a temporary file in the same folder, moved into place
-    assert order == [("json", False), ("record", True)]  # no old record beside the new file; the record is written after it
+    assert order == [
+        ("json", False),
+        ("record", True),
+    ]  # no old record beside the new file; the record is written after it
     assert not list(root.glob(".*.tmp"))
     assert json.loads((root / "translator.json").read_text()) == canned_calibration()
 
@@ -876,7 +888,12 @@ def test_score_refuses_without_gates_or_translator(scorable, monkeypatch, capsys
         for flags in ((), ("--final",)):
             assert score_cmd(scorable, *flags) == 3
             err = capsys.readouterr().err
-            assert len(err.splitlines()) == 1 and "score refused" in err and named in err and "neuralese messages train" in err
+            assert (
+                len(err.splitlines()) == 1
+                and "score refused" in err
+                and named in err
+                and "neuralese messages train" in err
+            )
         assert (stale / "x.json").read_text() == "{}" and not (root / "scores" / "final").exists()
     (root / "gates.json").write_text(json.dumps(good))
     translator = (root / "translator.json").read_bytes()
@@ -921,7 +938,11 @@ def test_score_end_to_end_on_the_synthetic_corpus(scorable, trained_root, capsys
             record = json.loads((development / name).read_text())
             assert record["split"] == "development" and record["what"].replace("/", "_") + ".json" == name
             assert set(record["model"]) == {
-                "agents", "translator_listener", "scoring_listener", "translator", "scoring_listener_sha256"
+                "agents",
+                "translator_listener",
+                "scoring_listener",
+                "translator",
+                "scoring_listener_sha256",
             }
             assert [part["seed"] for part in record["model"]["agents"]] == [0, 1, 2]
             assert record["model"]["scoring_listener"]["inputs"]["train_half"] == "B"
@@ -960,12 +981,25 @@ def test_score_hands_score_split_the_translators_parts_and_the_scoring_listener(
     root = scorable / "messages"
     assert score_cmd(scorable) == 0
     ((split, args, kwargs),) = calls
-    corpus, agents, translator_listener, translator_vocabulary, scoring_listener, scoring_vocabulary, translator, sha, parts = args
+    (
+        corpus,
+        agents,
+        translator_listener,
+        translator_vocabulary,
+        scoring_listener,
+        scoring_vocabulary,
+        translator,
+        sha,
+        parts,
+    ) = args
     assert split == "development" and kwargs == {"settings": TINY}
     assert sorted(agents) == [0, 1, 2] and sha == sha256_file(root / "translator.json")
     assert translator == json.loads((root / "translator.json").read_text())
     translators, _ = load_listener(
-        root / "listener-translator.pt", commands.listener_record("translator's listener", 10, "A"), settings=TINY, remedy="x"
+        root / "listener-translator.pt",
+        commands.listener_record("translator's listener", 10, "A"),
+        settings=TINY,
+        remedy="x",
     )
     scoring, _ = load_listener(
         root / "listener-scoring.pt", commands.listener_record("scoring listener", 20, "B"), settings=TINY, remedy="x"
@@ -1001,7 +1035,11 @@ def test_score_records_stamp_the_stored_part_records(scorable, trained_root):
 
 def test_score_shows_each_stale_part_warning_once(scorable):
     root = scorable / "messages"
-    parts = [f"agents-seed{seed}.pt" for seed in TINY.agent_seeds] + ["listener-translator.pt", "listener-scoring.pt", "translator.json"]
+    parts = [f"agents-seed{seed}.pt" for seed in TINY.agent_seeds] + [
+        "listener-translator.pt",
+        "listener-scoring.pt",
+        "translator.json",
+    ]
     for name in parts:  # every stored part is stamped as made by another version of the code
         path = root / f"{name}.record.json"
         path.write_text(json.dumps({**json.loads(path.read_text()), "code_version": "0000000"}))
@@ -1009,7 +1047,11 @@ def test_score_shows_each_stale_part_warning_once(scorable):
         warnings.simplefilter("always")
         assert score_cmd(scorable) == 0
     # a part's loader warns once; reading its stored record again for the verdict's stamp must not warn a second time
-    stale = [str(w.message).split(": made by code version")[0] for w in caught if issubclass(w.category, records.RecordWarning)]
+    stale = [
+        str(w.message).split(": made by code version")[0]
+        for w in caught
+        if issubclass(w.category, records.RecordWarning)
+    ]
     assert sorted(stale) == sorted(str(root / name) for name in parts)
 
 
@@ -1139,14 +1181,21 @@ def test_translate_matches_with_the_translators_listener(scorable, monkeypatch, 
     monkeypatch.setattr(commands, "load_listener", spy)
     code, _, err = run_translate(scorable, capsys, *with_round(FAR))
     assert (code, err) == (0, "")
-    assert loads == [("listener-translator.pt", commands.listener_record("translator's listener", TINY.translator_listener_seed, "A"))]
+    assert loads == [
+        (
+            "listener-translator.pt",
+            commands.listener_record("translator's listener", TINY.translator_listener_seed, "A"),
+        )
+    ]
 
 
 def test_translate_declined_vector_prints_nothing_readable(scorable, capsys):
     translator_path = scorable / "messages" / "translator.json"
     translator = json.loads(translator_path.read_text())
     translator["cutoffs"] = {c: -1.0 for c in translator["cutoffs"]}  # a divergence is never below -1
-    translator_path.write_text(json.dumps(translator))  # the record holds the hashes of the upstream parts, not of this file
+    translator_path.write_text(
+        json.dumps(translator)
+    )  # the record holds the hashes of the upstream parts, not of this file
     code, out, err = run_translate(scorable, capsys, *with_round(FAR), "--json")
     assert (code, err) == (0, "")
     shown = json.loads(out)
@@ -1181,7 +1230,7 @@ def test_translate_vector_with_a_round_uses_the_vector(scorable, monkeypatch, ca
     monkeypatch.setattr(commands, "translate_vector", spy)
     code, out, err = run_translate(scorable, capsys, *with_round(SPLIT, "--vector", json.dumps(VECTOR)))
     assert (code, err) == (0, "")
-    (vector, contexts, cutoff), = seen
+    ((vector, contexts, cutoff),) = seen
     assert vector.dtype == torch.float32 and vector.tolist() == VECTOR
     assert len(contexts) == TINY.translate_contexts
     assert sorted(contexts[0].colours) == sorted(tuple(c) for c in SPLIT["colours"])  # the given round comes first
@@ -1221,9 +1270,13 @@ def test_translate_runs_the_speaker_at_the_pinned_thread_count(scorable, monkeyp
 
     monkeypatch.setattr(Speaker, "forward", spy)
     before = torch.get_num_threads()
-    torch.set_num_threads(2)  # the caller's count is not the pinned 3, so "inside the pin" cannot be the caller's own count
+    torch.set_num_threads(
+        2
+    )  # the caller's count is not the pinned 3, so "inside the pin" cannot be the caller's own count
     try:
-        code, out, err = run_translate(scorable, capsys, *with_round(FAR))  # no --vector: the speaker produces the message
+        code, out, err = run_translate(
+            scorable, capsys, *with_round(FAR)
+        )  # no --vector: the speaker produces the message
         assert (code, err) == (0, "")
         assert counts == [3]  # one speaker call, made inside the pin
         assert torch.get_num_threads() == 2  # the caller's count is back
@@ -1259,10 +1312,14 @@ def test_translate_generates_the_other_contexts_from_the_canonical_round_key(sco
         return real(vector, contexts, *rest, **kwargs)
 
     monkeypatch.setattr(commands, "translate_vector", spy)
-    reordered = '{"target": 0, "colours": [[10, 80, 50], [130, 80, 50], [250, 80, 50]]}'  # the same round, another spelling
+    reordered = (
+        '{"target": 0, "colours": [[10, 80, 50], [130, 80, 50], [250, 80, 50]]}'  # the same round, another spelling
+    )
     assert run_translate(scorable, capsys, "--round", reordered)[0] == 0
     generator = key_generator("translate:" + canonical(FAR))
-    wanted = [generate_context((10, 80, 50), "far", generator, settings=TINY) for _ in range(TINY.translate_contexts - 1)]
+    wanted = [
+        generate_context((10, 80, 50), "far", generator, settings=TINY) for _ in range(TINY.translate_contexts - 1)
+    ]
     assert seen[0][1:] == wanted
 
 
@@ -1369,7 +1426,13 @@ def test_translate_rejects_repeated_colours_and_other_lightness(scorable, capsys
 @pytest.mark.parametrize(
     ("flags", "reason"),
     [
-        (("--round", '{"colours": [[10, 80, 50]', ), "not valid JSON"),
+        (
+            (
+                "--round",
+                '{"colours": [[10, 80, 50]',
+            ),
+            "not valid JSON",
+        ),
         (("--round", "[1, 2]"), "object"),
         (("--round", json.dumps({"colours": FAR["colours"]})), "exactly"),
         (("--round", json.dumps({**FAR, "extra": 1})), "exactly"),
@@ -1383,7 +1446,10 @@ def test_translate_rejects_repeated_colours_and_other_lightness(scorable, capsys
         (("--round", json.dumps({"colours": FAR["colours"], "target": 1.0})), "integer"),
         (("--round", json.dumps({"colours": [[400, 80, 50], [130, 80, 50], [250, 80, 50]], "target": 0})), "hue"),
         (("--round", json.dumps({"colours": [[-1, 80, 50], [130, 80, 50], [250, 80, 50]], "target": 0})), "hue"),
-        (("--round", json.dumps({"colours": [[10, 101, 50], [130, 80, 50], [250, 80, 50]], "target": 0})), "saturation"),
+        (
+            ("--round", json.dumps({"colours": [[10, 101, 50], [130, 80, 50], [250, 80, 50]], "target": 0})),
+            "saturation",
+        ),
         (("--round", json.dumps({"colours": FAR["colours"], "target": 3})), "target"),
         (("--round", json.dumps({"colours": FAR["colours"], "target": -1})), "target"),
         (("--round", json.dumps(FAR), "--seed", "7"), "seed 7"),
@@ -1410,7 +1476,10 @@ def test_translate_rejects_bad_vectors_and_rounds(scorable, capsys, flags, reaso
     ("colour", "reason"),
     [
         ([359, 80, 50], None),  # the largest hue (HUE_MAX is 359) is in range
-        ([10, -1, 50], "the saturation of colour 0 is -1; a saturation is 0 to 100"),  # one below the smallest saturation is not
+        (
+            [10, -1, 50],
+            "the saturation of colour 0 is -1; a saturation is 0 to 100",
+        ),  # one below the smallest saturation is not
     ],
 )
 def test_translate_vector_bounds_at_the_exact_edges(scorable, capsys, colour, reason):
@@ -1454,7 +1523,10 @@ def test_translate_json_has_the_same_fields(scorable, capsys):
 
 
 def test_translate_seeds_change_the_message_not_the_round(scorable, capsys):
-    shown = [json.loads(run_translate(scorable, capsys, *with_round(CLOSE, "--seed", str(s), "--json"))[1]) for s in TINY.agent_seeds]
+    shown = [
+        json.loads(run_translate(scorable, capsys, *with_round(CLOSE, "--seed", str(s), "--json"))[1])
+        for s in TINY.agent_seeds
+    ]
     assert [s["seed"] for s in shown] == list(TINY.agent_seeds)
     assert len({s["closeness"] for s in shown}) > 1  # three different speakers and listeners
 
@@ -1496,7 +1568,13 @@ def test_translate_with_an_unreadable_score_is_a_known_error(scorable, capsys):
 def stored_verdict(artifacts: Path, folder: str, **changes) -> Path:
     """A well-formed verdict.json for the current translator in `scores/<folder>`, with `changes` applied."""
     root = artifacts / "messages"
-    cell = {"translator": 0.5, "best_baseline": "direct", "best_baseline_value": 0.4, "best_control": "unrelated", "best_control_value": 0.1}
+    cell = {
+        "translator": 0.5,
+        "best_baseline": "direct",
+        "best_baseline_value": 0.4,
+        "best_control": "unrelated",
+        "best_control_value": 0.1,
+    }
     verdict = {
         "translator_sha256": sha256_file(root / "translator.json"),
         "passed": True,
@@ -1538,8 +1616,28 @@ def test_translate_with_a_cell_missing_best_control_is_a_known_error(scorable, c
         {"passed": 1},
         {"cells": []},
         {"cells": {"messages/transfer/agree/far": []}},
-        {"cells": {"messages/transfer/agree/far": {"translator": "0.5", "best_baseline": "d", "best_baseline_value": 0.4, "best_control": "u", "best_control_value": 0.1}}},
-        {"cells": {"messages/transfer/agree/far": {"translator": 0.5, "best_baseline": 3, "best_baseline_value": 0.4, "best_control": "u", "best_control_value": 0.1}}},
+        {
+            "cells": {
+                "messages/transfer/agree/far": {
+                    "translator": "0.5",
+                    "best_baseline": "d",
+                    "best_baseline_value": 0.4,
+                    "best_control": "u",
+                    "best_control_value": 0.1,
+                }
+            }
+        },
+        {
+            "cells": {
+                "messages/transfer/agree/far": {
+                    "translator": 0.5,
+                    "best_baseline": 3,
+                    "best_baseline_value": 0.4,
+                    "best_control": "u",
+                    "best_control_value": 0.1,
+                }
+            }
+        },
     ],
 )
 def test_translate_with_a_mistyped_verdict_is_a_known_error(scorable, capsys, changes):

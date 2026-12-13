@@ -47,7 +47,10 @@ def test_names_in_text_whole_words_ignoring_case():
     assert names_in_text(["Iran"], "The capital of Tirana is") == []
     assert names_in_text(["Somalia"], "The president of somalia was") == ["Somalia"]
     # input order, not order of appearance; a name with several words and punctuation is matched as written
-    assert names_in_text(["Smith", "Charlotte Turner", "Dune"], "By Charlotte Turner. Smith's") == ["Smith", "Charlotte Turner"]
+    assert names_in_text(["Smith", "Charlotte Turner", "Dune"], "By Charlotte Turner. Smith's") == [
+        "Smith",
+        "Charlotte Turner",
+    ]
     assert names_in_text(["St. Louis"], "born in st. louis, Missouri") == ["St. Louis"]
     assert names_in_text(iter(["Dune"]), "Dune") == ["Dune"] and names_in_text([], "Dune") == []
 

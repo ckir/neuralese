@@ -45,9 +45,7 @@ def seed_figure(per_seed_scores: Sequence[float], *, deterministic: bool = False
     return float(max(per_seed_scores) - min(per_seed_scores))
 
 
-def item_figure(
-    a: Sequence[float], b: Sequence[float], *, resamples: int = 2000, seed: int = 0
-) -> float:
+def item_figure(a: Sequence[float], b: Sequence[float], *, resamples: int = 2000, seed: int = 0) -> float:
     """Half-width of the 95% percentile interval of mean(a - b), paired bootstrap over items."""
     diffs = _paired(a, b)
     generator = torch.Generator().manual_seed(seed)

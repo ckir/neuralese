@@ -37,7 +37,8 @@ def speaker_messages(speaker: Speaker, rounds: list[Round]) -> torch.Tensor:
     parts = [torch.zeros(0, width)]
     for start in range(0, len(rounds), _BATCH):
         heard = [
-            shuffled(Context(r.colours, r.target), f"speaker:{r.game}:{r.number}") for r in rounds[start : start + _BATCH]
+            shuffled(Context(r.colours, r.target), f"speaker:{r.game}:{r.number}")
+            for r in rounds[start : start + _BATCH]
         ]
         parts.append(speaker(torch.tensor([c.colours for c in heard]), torch.tensor([c.target for c in heard])))
     return torch.cat(parts)

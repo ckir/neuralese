@@ -36,9 +36,7 @@ def _comparison(name, kind, *, passed, rule="beats") -> Comparison:
     )
 
 
-def _record(
-    comparisons, *, split="development", what="messages/transfer/target", translator=0.8
-) -> ScoreRecord:
+def _record(comparisons, *, split="development", what="messages/transfer/target", translator=0.8) -> ScoreRecord:
     return make_record(
         what=what,
         split=split,
@@ -135,9 +133,7 @@ def test_reference_does_not_affect_verdict():
 
 
 def test_failed_earlier_stage_comparison_fails_the_verdict():
-    rec = _record(
-        _passing() + [_comparison("stage-0", "earlier-stage", passed=False, rule="not_worse")]
-    )
+    rec = _record(_passing() + [_comparison("stage-0", "earlier-stage", passed=False, rule="not_worse")])
     assert rec.verdict is False
     rendered = render(rec)
     assert "not as good as stage-0" in rendered
@@ -145,9 +141,7 @@ def test_failed_earlier_stage_comparison_fails_the_verdict():
 
 
 def test_passing_earlier_stage_keeps_the_verdict():
-    rec = _record(
-        _passing() + [_comparison("stage-0", "earlier-stage", passed=True, rule="not_worse")]
-    )
+    rec = _record(_passing() + [_comparison("stage-0", "earlier-stage", passed=True, rule="not_worse")])
     assert rec.verdict is True
 
 
@@ -458,9 +452,7 @@ def test_make_record_rejects_a_passed_that_does_not_match_its_margin():
 
 
 def test_passed_is_re_derived_for_a_not_worse_rule():
-    inside = replace(
-        _comparison("stage-0", "earlier-stage", passed=True, rule="not_worse"), other=0.81, margin=-0.01
-    )
+    inside = replace(_comparison("stage-0", "earlier-stage", passed=True, rule="not_worse"), other=0.81, margin=-0.01)
     assert _record(_passing() + [inside]).verdict is True
     outside = replace(inside, other=0.83, margin=-0.03)
     with pytest.raises(ValueError, match="comparison stage-0: passed does not match its margin"):
@@ -512,7 +504,12 @@ def test_record_rejects_an_unknown_rule():
 
 def test_record_rejects_a_negative_noise_figure():
     message = "comparison direct: seed_figure and item_figure must be finite and not negative"
-    for change in ({"seed_figure": -0.5}, {"item_figure": -0.5}, {"seed_figure": float("nan")}, {"item_figure": float("inf")}):
+    for change in (
+        {"seed_figure": -0.5},
+        {"item_figure": -0.5},
+        {"seed_figure": float("nan")},
+        {"item_figure": float("inf")},
+    ):
         bad = replace(_comparison("direct", "baseline", passed=True), **change)
         with pytest.raises(ValueError, match=message):
             _record([bad, _comparison("random", "control", passed=True)])
@@ -540,7 +537,11 @@ def test_record_rejects_an_infinite_translator_score():
 
 
 def test_record_rejects_a_comparison_with_an_infinite_mean():
-    for change in ({"other": float("-inf"), "margin": float("inf")}, {"margin": float("nan")}, {"translator": float("inf")}):
+    for change in (
+        {"other": float("-inf"), "margin": float("inf")},
+        {"margin": float("nan")},
+        {"translator": float("inf")},
+    ):
         bad = replace(_comparison("direct", "baseline", passed=True), **change)
         with pytest.raises(ValueError, match="comparison direct: translator, other and margin must be finite"):
             _record([bad, _comparison("random", "control", passed=True)])
@@ -609,7 +610,11 @@ def test_a_beats_pass_inside_the_seed_spread_is_refused():
 
 def test_a_not_worse_tie_is_a_pass():
     tie = replace(
-        _comparison("stage-0", "earlier-stage", passed=True, rule="not_worse"), other=0.8, margin=0.0, seed_figure=0.0, item_figure=0.0
+        _comparison("stage-0", "earlier-stage", passed=True, rule="not_worse"),
+        other=0.8,
+        margin=0.0,
+        seed_figure=0.0,
+        item_figure=0.0,
     )
     assert tie.margin == 0 and tie.passed is True
     assert _record(_passing() + [tie]).verdict is True
@@ -618,7 +623,9 @@ def test_a_not_worse_tie_is_a_pass():
 
 
 def test_a_beats_margin_equal_to_the_noise_is_not_a_pass():
-    level = replace(_comparison("direct", "baseline", passed=False), other=0.3, margin=0.5, seed_figure=0.5, item_figure=0.25)
+    level = replace(
+        _comparison("direct", "baseline", passed=False), other=0.3, margin=0.5, seed_figure=0.5, item_figure=0.25
+    )
     assert level.margin == max(level.seed_figure, level.item_figure) and level.rule == "beats"
     control = _comparison("random", "control", passed=True)
     assert _record([level, control]).verdict is False
@@ -638,7 +645,12 @@ def test_render_shows_the_header_the_deciding_measure_and_every_part():
     rec = _record(_passing())
     assert len(rec.parts) >= 2
     lines = render(rec).splitlines()
-    assert lines[0].startswith("translator (") and rec.what in lines[0] and rec.split in lines[0] and f"{rec.n_items} items" in lines[0]
+    assert (
+        lines[0].startswith("translator (")
+        and rec.what in lines[0]
+        and rec.split in lines[0]
+        and f"{rec.n_items} items" in lines[0]
+    )
     assert "deciding measure: overall" in lines
     assert "part held-out: 0.7500" in lines
     assert "part seen: 0.8500" in lines
@@ -652,7 +664,10 @@ def test_a_comparison_with_zero_noise_figures_is_accepted():
     rec = _record([handmade, replace(_comparison("random", "control", passed=True), seed_figure=0.0, item_figure=0.0)])
     assert rec.verdict is True and json.loads(to_json(rec))["comparisons"][0]["seed_figure"] == 0.0
     # identical items, run deterministically: both figures come out as exactly zero
-    comparisons = [compare("direct", "baseline", GOOD, GOOD, deterministic=True), compare("random", "control", GOOD, GOOD, deterministic=True)]
+    comparisons = [
+        compare("direct", "baseline", GOOD, GOOD, deterministic=True),
+        compare("random", "control", GOOD, GOOD, deterministic=True),
+    ]
     assert all(c.seed_figure == 0.0 and c.item_figure == 0.0 for c in comparisons)
     tied = _record(comparisons, translator=sum(GOOD) / len(GOOD))
     assert tied.verdict is False  # a tie does not beat anything
@@ -694,7 +709,17 @@ def test_to_json_sorts_keys_and_indents_two_spaces():
     assert lines[lines.index('  "comparisons": [') + 1] == "    {"
     first = lines.index("    {")
     fields_of_first = [m[1] for line in lines[first + 1 : first + 10] if (m := re.match(r'^      "(\w+)":', line))]
-    assert fields_of_first == ["item_figure", "kind", "margin", "name", "other", "passed", "rule", "seed_figure", "translator"]
+    assert fields_of_first == [
+        "item_figure",
+        "kind",
+        "margin",
+        "name",
+        "other",
+        "passed",
+        "rule",
+        "seed_figure",
+        "translator",
+    ]
     assert all(len(line) - len(line.lstrip(" ")) in (0, 2, 4, 6) for line in lines)
 
 

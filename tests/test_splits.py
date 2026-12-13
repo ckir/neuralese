@@ -38,7 +38,12 @@ def test_split_boundaries_at_buckets_59_60_79_80():
         if len(found) == 4:
             break
     assert sorted(found) == [59, 60, 79, 80]
-    assert [split_of(found[bucket], seed=0) for bucket in (59, 60, 79, 80)] == ["train", "development", "development", "test"]
+    assert [split_of(found[bucket], seed=0) for bucket in (59, 60, 79, 80)] == [
+        "train",
+        "development",
+        "development",
+        "test",
+    ]
 
 
 def test_the_default_seed_is_zero_not_one():

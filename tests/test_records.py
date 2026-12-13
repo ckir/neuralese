@@ -69,18 +69,14 @@ def test_field_mismatch_names_field_and_both_values(tmp_path):
     with pytest.raises(RecordError) as e:
         check_record(artifact, _record(seed=2), remedy="redo it")
     assert "field 'seed' expected 2, found 1" in str(e.value)
-    assert str(e.value) == (
-        f"{artifact}: stored record field 'seed' expected 2, found 1. Run: redo it"
-    )
+    assert str(e.value) == (f"{artifact}: stored record field 'seed' expected 2, found 1. Run: redo it")
 
 
 def test_first_differing_field_in_declaration_order_is_reported(tmp_path):
     artifact = _artifact(tmp_path)
     write_record(artifact, _record(split="train", number_format="float32"))
     with pytest.raises(RecordError) as e:
-        check_record(
-            artifact, _record(split="test", number_format="bfloat16"), remedy="x"
-        )
+        check_record(artifact, _record(split="test", number_format="bfloat16"), remedy="x")
     assert "field 'split' expected 'test', found 'train'" in str(e.value)
 
 
@@ -127,16 +123,10 @@ def test_role_distinguishes_two_listeners(tmp_path):
 def test_code_version_mismatch_warns_and_loads(tmp_path):
     artifact = _artifact(tmp_path)
     write_record(artifact, _record(code_version="abc1234"))
-    with pytest.warns(
-        records.RecordWarning, match="made by code version abc1234, now running def5678"
-    ) as caught:
-        got = check_record(
-            artifact, _record(code_version="def5678"), remedy="x"
-        )
+    with pytest.warns(records.RecordWarning, match="made by code version abc1234, now running def5678") as caught:
+        got = check_record(artifact, _record(code_version="def5678"), remedy="x")
     assert got.code_version == "abc1234"
-    assert str(caught[0].message) == (
-        f"{artifact}: made by code version abc1234, now running def5678"
-    )
+    assert str(caught[0].message) == (f"{artifact}: made by code version abc1234, now running def5678")
 
 
 def test_matching_code_version_does_not_warn(tmp_path):
@@ -153,9 +143,7 @@ def test_code_version_mismatch_does_not_hide_another_mismatch(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # a warning here would fail the test
         with pytest.raises(RecordError) as e:
-            check_record(
-                artifact, _record(code_version="def5678", seed=2), remedy="x"
-            )
+            check_record(artifact, _record(code_version="def5678", seed=2), remedy="x")
     assert "field 'seed' expected 2, found 1" in str(e.value)
 
 
@@ -211,9 +199,7 @@ def test_record_file_that_is_not_an_object_stops_with_a_remedy(tmp_path, text):
 def test_record_file_with_an_extra_key_stops_with_a_remedy(tmp_path):
     artifact = _artifact(tmp_path)
     _write_raw(artifact, json.dumps(_stored_data(surprise=1)))
-    with pytest.raises(
-        RecordError, match=_unreadable_message(artifact, ".*surprise.*", "redo it")
-    ):
+    with pytest.raises(RecordError, match=_unreadable_message(artifact, ".*surprise.*", "redo it")):
         check_record(artifact, _record(), remedy="redo it")
 
 
@@ -222,9 +208,7 @@ def test_record_file_with_a_missing_key_stops_with_a_remedy(tmp_path):
     data = _stored_data()
     del data["number_format"]
     _write_raw(artifact, json.dumps(data))
-    with pytest.raises(
-        RecordError, match=_unreadable_message(artifact, ".*number_format.*", "redo it")
-    ):
+    with pytest.raises(RecordError, match=_unreadable_message(artifact, ".*number_format.*", "redo it")):
         check_record(artifact, _record(), remedy="redo it")
 
 

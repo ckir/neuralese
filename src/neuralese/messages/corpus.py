@@ -62,7 +62,7 @@ def normalise(text: str) -> str:
 
 
 def half_of(game: str) -> str:
-    """"A" or "B": a fixed hash of the game id, used to split the training games in two."""
+    """ "A" or "B": a fixed hash of the game id, used to split the training games in two."""
     return "A" if int(hashlib.sha256(f"1:{game}".encode()).hexdigest(), 16) % 2 == 0 else "B"
 
 
@@ -92,7 +92,9 @@ def _checked_row(row: dict, number: int) -> None:
     statuses = {row[f"{slot}Status"] for slot in _SLOTS}
     if statuses != STATUSES:
         found = [row[f"{slot}Status"] for slot in _SLOTS]
-        raise _fail("clickStatus, alt1Status, alt2Status", ",".join(found), number, "not each of target, distr1, distr2 once")
+        raise _fail(
+            "clickStatus, alt1Status, alt2Status", ",".join(found), number, "not each of target, distr1, distr2 once"
+        )
     _integer(row, "roundNum", number)
     try:
         finite = math.isfinite(float(row["msgTime"]))
@@ -139,7 +141,12 @@ def load_corpus(path: Path) -> Corpus:
             first = first_row.setdefault(key, row)
             for column in _ROUND_COLUMNS:
                 if row[column] != first[column]:
-                    raise _fail(column, row[column], number, f"differs from {first[column]!r} on an earlier row of the same round")
+                    raise _fail(
+                        column,
+                        row[column],
+                        number,
+                        f"differs from {first[column]!r} on an earlier row of the same round",
+                    )
             lines.setdefault(key, [])
             if row["role"] == "speaker":
                 lines[key].append((float(row["msgTime"]), number, row["contents"]))

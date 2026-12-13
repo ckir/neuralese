@@ -128,7 +128,9 @@ def _block_input(args: tuple, kwargs: dict) -> torch.Tensor:
 
 
 @contextmanager
-def _hooks(lm: LoadedModel, on_input: Callable | None, on_output: Callable[[int, torch.Tensor], torch.Tensor | None]) -> Iterator[None]:
+def _hooks(
+    lm: LoadedModel, on_input: Callable | None, on_output: Callable[[int, torch.Tensor], torch.Tensor | None]
+) -> Iterator[None]:
     """Run the body with `on_input` on the first block's input and `on_output(k, out)` on block k's output.
 
     A callback may return a replacement tensor; returning None leaves the value alone.
@@ -211,10 +213,13 @@ def run_replaced(lm: LoadedModel, prompt: str, layer: int, position: int, vector
         return changed
 
     lm.model.eval()
-    with torch.no_grad(), _hooks(
-        lm,
-        replace if layer == 0 else None,
-        lambda index, output: replace(output) if index + 1 == layer else None,
+    with (
+        torch.no_grad(),
+        _hooks(
+            lm,
+            replace if layer == 0 else None,
+            lambda index, output: replace(output) if index + 1 == layer else None,
+        ),
     ):
         logits = lm.model(input_ids=input_ids, use_cache=False).logits
     return logits[0, -1]
@@ -274,7 +279,9 @@ def self_check(lm: LoadedModel, prompts: tuple[str, str] = CHECK_PROMPTS) -> lis
         raise AssertionError(
             f"replace a middle-layer vector with itself: the prediction changed (layer {middle}, position {last})"
         )
-    lines.append(f"ok: replacing the layer-{middle} vector at the last position with itself leaves the prediction unchanged")
+    lines.append(
+        f"ok: replacing the layer-{middle} vector at the last position with itself leaves the prediction unchanged"
+    )
 
     out = run_replaced(lm, first, n_layers(lm) - 1, last, b.vectors[-1, -1])
     if not _agree(lm, out, b.logits_last):
@@ -282,7 +289,9 @@ def self_check(lm: LoadedModel, prompts: tuple[str, str] = CHECK_PROMPTS) -> lis
             "replace the last vector at the last position with the second prompt's: "
             "the prediction is not the second prompt's"
         )
-    lines.append("ok: replacing the last vector at the last position with the second prompt's gives the second prompt's prediction")
+    lines.append(
+        "ok: replacing the last vector at the last position with the second prompt's gives the second prompt's prediction"
+    )
 
     if not _agree(lm, read_out(lm, a.vectors[-1, -1]), a.logits_last):
         raise AssertionError("read out the last vector: it does not match the model's own prediction")

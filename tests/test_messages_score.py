@@ -242,7 +242,9 @@ SHARES = {"far": 0.1, "split": 0.2, "close": 0.3}
 
 
 def verdict_of(records, shares=SHARES):
-    return make_verdict(records, split="development", translator_sha256="a" * 64, declined_share=shares, decline_limit=0.5)
+    return make_verdict(
+        records, split="development", translator_sha256="a" * 64, declined_share=shares, decline_limit=0.5
+    )
 
 
 # --- the item rules through score_split ---------------------------------------------------------------------
@@ -427,7 +429,9 @@ def test_each_control_is_scored_on_its_own_chosen_descriptions(world, monkeypatc
         """The mean over the seeds and the rows of the score of the description this kind's vector chose."""
         power = 2 if measure == "target" else 1
         values = [
-            worth(inventory[chosen_index(seed, kind, row, len(inventory))]) ** power for seed in (0, 1, 2) for row in rows
+            worth(inventory[chosen_index(seed, kind, row, len(inventory))]) ** power
+            for seed in (0, 1, 2)
+            for row in rows
         ]
         return sum(values) / len(values)
 
@@ -437,7 +441,9 @@ def test_each_control_is_scored_on_its_own_chosen_descriptions(world, monkeypatc
         comparisons = {c.name: c for c in record.comparisons}
         assert record.parts["declined_share"] == 0.0  # nothing declined: every vector's English is its chosen one
         assert record.translator == pytest.approx(figure("real", rows, measure), abs=1e-9)
-        assert comparisons["random_direction"].other == pytest.approx(figure("random_direction", rows, measure), abs=1e-9)
+        assert comparisons["random_direction"].other == pytest.approx(
+            figure("random_direction", rows, measure), abs=1e-9
+        )
         assert comparisons["unrelated"].other == pytest.approx(figure("unrelated", rows, measure), abs=1e-9)
     # the test could fail: over all rounds the three kinds choose different descriptions with different figures
     everyone = range(len(development))
@@ -461,7 +467,9 @@ def test_score_record_parts_carry_the_agent_coverage_and_seed_figures(world, mon
         messages = speaker_messages(speaker, development)
         for place, contexts in (("in_round", in_round), ("transfer", transfer)):
             picks = agent_picks(listener, messages, contexts).tolist()
-            hits[place].append([sum(p == c.target for p, c in zip(row, ctxs)) / len(ctxs) for row, ctxs in zip(picks, contexts)])
+            hits[place].append(
+                [sum(p == c.target for p, c in zip(row, ctxs)) / len(ctxs) for row, ctxs in zip(picks, contexts)]
+            )
 
     def mean(values):
         values = list(values)
@@ -557,7 +565,9 @@ def test_sixteen_records_and_four_deciding(world, scored):
     development = world["development"]
     for record in records:
         condition = record.what.split("/")[-1]
-        assert record.n_items == (len(development) if condition == "all" else sum(r.condition == condition for r in development))
+        assert record.n_items == (
+            len(development) if condition == "all" else sum(r.condition == condition for r in development)
+        )
         assert [(c.name, c.kind, c.rule) for c in record.comparisons] == [
             ("random", "baseline", "beats"),
             ("direct", "baseline", "beats"),
@@ -571,8 +581,15 @@ def test_sixteen_records_and_four_deciding(world, scored):
             "messages/transfer/target/split, messages/transfer/target/close"
         )
         assert set(record.parts) == {
-            "declined_share", "random_direction_accepted", "unrelated_accepted", "agent_in_round_success",
-            "agent_transfer_target", "inventory_coverage", "seed_0", "seed_1", "seed_2",
+            "declined_share",
+            "random_direction_accepted",
+            "unrelated_accepted",
+            "agent_in_round_success",
+            "agent_transfer_target",
+            "inventory_coverage",
+            "seed_0",
+            "seed_1",
+            "seed_2",
         }
         assert all(type(v) is float and 0.0 <= v <= 1.0 for v in record.parts.values())
         assert record.split == "development" and record.seeds == (0, 1, 2)
@@ -580,9 +597,15 @@ def test_sixteen_records_and_four_deciding(world, scored):
         assert record.model == MODEL
         assert next(c for c in record.comparisons if c.name == "no_message").other == pytest.approx(1 / 3)
         assert all(len(record.parts) == 9 for _ in [0])
-    assert verdict.deciding == DECIDING_RECORDS == (
-        "messages/transfer/agree/split", "messages/transfer/agree/close",
-        "messages/transfer/target/split", "messages/transfer/target/close",
+    assert (
+        verdict.deciding
+        == DECIDING_RECORDS
+        == (
+            "messages/transfer/agree/split",
+            "messages/transfer/agree/close",
+            "messages/transfer/target/split",
+            "messages/transfer/target/close",
+        )
     )
     assert set(verdict.deciding_passed) == set(verdict.cells) == set(verdict.deciding)
     assert set(verdict.declined_share) == {"far", "split", "close"}
@@ -613,13 +636,25 @@ def test_declined_shares_equal_the_calibration_table_exactly(world):
     row = next(entry for entry in translator["table"] if entry["threshold"] == translator["threshold"])
     by = by_what(records)
     for condition in CONDITIONS:
-        assert by[f"messages/transfer/agree/{condition}"].parts["declined_share"] == row["declined"][condition]  # ==, not approx
+        assert (
+            by[f"messages/transfer/agree/{condition}"].parts["declined_share"] == row["declined"][condition]
+        )  # ==, not approx
         assert verdict.declined_share[condition] == row["declined"][condition]
-        assert by[f"messages/transfer/agree/{condition}"].parts["random_direction_accepted"] == row["accepted"]["random_direction"][condition]
-        assert by[f"messages/transfer/agree/{condition}"].parts["unrelated_accepted"] == row["accepted"]["unrelated"][condition]
+        assert (
+            by[f"messages/transfer/agree/{condition}"].parts["random_direction_accepted"]
+            == row["accepted"]["random_direction"][condition]
+        )
+        assert (
+            by[f"messages/transfer/agree/{condition}"].parts["unrelated_accepted"]
+            == row["accepted"]["unrelated"][condition]
+        )
         # and its translator scores are the table's scores for the same listener
-        assert by[f"messages/transfer/agree/{condition}"].translator == pytest.approx(row["scores"][condition]["agree"], abs=1e-9)
-        assert by[f"messages/transfer/target/{condition}"].translator == pytest.approx(row["scores"][condition]["target"], abs=1e-9)
+        assert by[f"messages/transfer/agree/{condition}"].translator == pytest.approx(
+            row["scores"][condition]["agree"], abs=1e-9
+        )
+        assert by[f"messages/transfer/target/{condition}"].translator == pytest.approx(
+            row["scores"][condition]["target"], abs=1e-9
+        )
 
 
 def test_score_builds_the_direct_pool_from_both_halves(world, monkeypatch, quick):
@@ -686,7 +721,9 @@ def test_verdict_needs_split_and_close_each():
     assert verdict.failures[-1] == "passes on the average of all conditions, which does not count"
     assert not any("split" in sentence for sentence in verdict.failures)
     # split fails too: both are named; with the `all` records failing as well there is no average sentence
-    records = stub_records({"messages/transfer/target/split", "messages/transfer/agree/all", "messages/transfer/target/all"})
+    records = stub_records(
+        {"messages/transfer/target/split", "messages/transfer/agree/all", "messages/transfer/target/all"}
+    )
     verdict = verdict_of(records)
     assert verdict.passed is False and "transfer target on split: not better than random" in verdict.failures
     assert not any("average" in sentence for sentence in verdict.failures)

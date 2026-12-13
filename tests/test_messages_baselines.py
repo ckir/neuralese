@@ -56,7 +56,10 @@ def test_random_descriptions_are_keyed_and_from_the_inventory():
 def test_random_descriptions_need_an_inventory():
     with pytest.raises(ValueError, match="inventory"):
         random_descriptions([make_round("g", 1, "x")], [])
-    assert list(inspect.signature(random_descriptions).parameters) == ["rounds", "inventory"]  # no seed: same for every seed
+    assert list(inspect.signature(random_descriptions).parameters) == [
+        "rounds",
+        "inventory",
+    ]  # no seed: same for every seed
 
 
 # --- direct --------------------------------------------------------------------------------------------------
@@ -261,7 +264,11 @@ def test_direct_k_is_chosen_with_the_translator_listener(monkeypatch):
     listener = HumanListener(vocabulary, settings)
     agents = {seed: (Speaker(settings), AgentListener(settings)) for seed in (0, 1)}
     # the direct baseline's English is "k<k>" for every round; its designed scores make k = 3 best
-    designed = {"k1": (0.2, 0.9), "k3": (0.7, 0.6), "k5": (0.55, 0.65)}  # (agree, target) in split and close; far is high
+    designed = {
+        "k1": (0.2, 0.9),
+        "k3": (0.7, 0.6),
+        "k5": (0.55, 0.65),
+    }  # (agree, target) in split and close; far is high
     listeners, picks_seen = [], []
     real_scores = translate.item_scores
 

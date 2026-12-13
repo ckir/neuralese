@@ -56,7 +56,9 @@ def test_a_declined_item_scores_zero_even_when_it_would_have_matched():
 
 
 def test_item_scores_with_every_item_declined():
-    scores = item_scores([None, None], torch.zeros(2, 2, dtype=torch.long), [[FIRST, SECOND]] * 2, Reader(), Reader.vocabulary)
+    scores = item_scores(
+        [None, None], torch.zeros(2, 2, dtype=torch.long), [[FIRST, SECOND]] * 2, Reader(), Reader.vocabulary
+    )
     assert scores["agree"].tolist() == [0.0, 0.0] and scores["target"].tolist() == [0.0, 0.0]
 
 
@@ -69,7 +71,9 @@ def test_item_scores_run_in_inference_mode():
 
 def test_item_scores_rejects_misaligned_inputs():
     with pytest.raises(ValueError, match="2 descriptions"):
-        item_scores(["hue", "sat"], torch.zeros(3, 2, dtype=torch.long), [[FIRST, SECOND]] * 3, Reader(), Reader.vocabulary)
+        item_scores(
+            ["hue", "sat"], torch.zeros(3, 2, dtype=torch.long), [[FIRST, SECOND]] * 3, Reader(), Reader.vocabulary
+        )
 
 
 def test_item_scores_rejects_a_listener_with_another_vocabulary():
@@ -149,7 +153,9 @@ def test_speaker_messages_show_the_speaker_the_keyed_order_of_each_round_exactly
         heard = shuffled(Context(round_.colours, round_.target), f"speaker:{round_.game}:{round_.number}")
         assert row[:9].tolist() == [float(v) for colour in heard.colours for v in colour]
         assert row[9].item() == heard.target
-    assert any(row[:9].tolist() != [float(v) for colour in r.colours for v in colour] for row, r in zip(got, rounds))  # not the corpus order
+    assert any(
+        row[:9].tolist() != [float(v) for colour in r.colours for v in colour] for row, r in zip(got, rounds)
+    )  # not the corpus order
 
 
 def test_speaker_messages_of_no_rounds_is_empty():

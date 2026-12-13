@@ -156,7 +156,9 @@ def test_roundNum_must_be_an_integer(tmp_path, value):
 def test_outcome_must_be_a_known_value(tmp_path):
     def bad(rows):
         # change every row of round 1 so the "round fields differ between rows" check cannot be what rejects it
-        same_round = [row for row in rows if (row["gameid"], row["roundNum"]) == (rows[0]["gameid"], rows[0]["roundNum"])]
+        same_round = [
+            row for row in rows if (row["gameid"], row["roundNum"]) == (rows[0]["gameid"], rows[0]["roundNum"])
+        ]
         assert same_round and same_round[0] is rows[0]
         for row in same_round:
             row["outcome"] = "maybe"
@@ -201,7 +203,9 @@ def test_colour_order_does_not_follow_corpus_slots(tmp_path):
     assert {r.target for r in corpus.rounds} == {0, 1, 2}
     assert {r.clicked for r in corpus.rounds} == {0, 1, 2}
     for round_ in corpus.rounds[:50]:
-        order = sorted(range(3), key=lambda i: hashlib.sha256(f"round:{round_.game}:{round_.number}:{i}".encode()).hexdigest())
+        order = sorted(
+            range(3), key=lambda i: hashlib.sha256(f"round:{round_.game}:{round_.number}:{i}".encode()).hexdigest()
+        )
         # colours holds (target, distr1, distr2) permuted by `order`: the target sits where 0 sits in it.
         assert round_.target == order.index(0)
 

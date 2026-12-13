@@ -80,7 +80,9 @@ def _check_headline(n_items: int, translator: float, comparisons: tuple[Comparis
             raise ValueError(f"comparison {comparison.name}: unknown rule {comparison.rule!r}")
         if not math.isclose(comparison.margin, comparison.translator - comparison.other, rel_tol=1e-9, abs_tol=1e-9):
             raise ValueError(f"comparison {comparison.name}: margin {comparison.margin!r} is not translator - other")
-        if not all(math.isfinite(figure) and figure >= 0 for figure in (comparison.seed_figure, comparison.item_figure)):
+        if not all(
+            math.isfinite(figure) and figure >= 0 for figure in (comparison.seed_figure, comparison.item_figure)
+        ):
             raise ValueError(
                 f"comparison {comparison.name}: seed_figure and item_figure must be finite and not negative"
             )
@@ -119,8 +121,7 @@ def make_record(
     for comparison in comparisons:
         if comparison.kind not in _KINDS:
             raise ValueError(
-                f"comparison {comparison.name!r} has kind {comparison.kind!r}, "
-                f"which must be one of {_KINDS}"
+                f"comparison {comparison.name!r} has kind {comparison.kind!r}, which must be one of {_KINDS}"
             )
     _require_baseline_and_control(comparisons)
     _check_headline(n_items, translator, comparisons)
@@ -165,10 +166,7 @@ def render(record: ScoreRecord) -> str:
     but never fails the score.
     """
     _check_consistent(record)
-    lines = [
-        f"translator ({record.what}, {record.split}, {record.n_items} items): "
-        f"{record.translator:.4f}"
-    ]
+    lines = [f"translator ({record.what}, {record.split}, {record.n_items} items): {record.translator:.4f}"]
     lines.extend(_comparison_line(comparison) for comparison in record.comparisons)
     if record.verdict:
         lines.append("PASS")

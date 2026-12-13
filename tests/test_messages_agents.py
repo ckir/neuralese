@@ -150,7 +150,9 @@ def test_agent_training_is_deterministic_for_a_seed(synthetic):
     for one, two in zip(first, second):
         for name, value in one.state_dict().items():
             assert torch.equal(value, two.state_dict()[name])
-    assert not torch.equal(first[0].state_dict()["colour_encoder.0.weight"], other[0].state_dict()["colour_encoder.0.weight"])
+    assert not torch.equal(
+        first[0].state_dict()["colour_encoder.0.weight"], other[0].state_dict()["colour_encoder.0.weight"]
+    )
 
 
 def test_trained_agents_are_in_eval_mode(trained):

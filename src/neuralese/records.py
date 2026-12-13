@@ -89,18 +89,12 @@ def check_record(artifact: Path, expected: StoredRecord, *, remedy: str) -> Stor
     try:
         found = _read_record(path)
     except ValueError as error:
-        raise RecordError(
-            f"{artifact}: stored record is unreadable ({error}). Run: {remedy}"
-        ) from error
+        raise RecordError(f"{artifact}: stored record is unreadable ({error}). Run: {remedy}") from error
     for name, want, have in _differences(expected, found):
-        raise RecordError(
-            f"{artifact}: stored record field '{name}' expected {want!r}, found {have!r}."
-            f" Run: {remedy}"
-        )
+        raise RecordError(f"{artifact}: stored record field '{name}' expected {want!r}, found {have!r}. Run: {remedy}")
     if found.code_version != expected.code_version:
         warnings.warn(
-            f"{artifact}: made by code version {found.code_version}, "
-            f"now running {expected.code_version}",
+            f"{artifact}: made by code version {found.code_version}, now running {expected.code_version}",
             RecordWarning,
             stacklevel=2,
         )

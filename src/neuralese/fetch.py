@@ -49,9 +49,7 @@ def fetch_pinned(url: str, sha256: str, name: str, *, opener=_DEFAULT_OPENER) ->
             raise FetchError(f"download of {url} failed: {error}") from error
         found = sha256_file(part)
         if found != sha256:
-            raise FetchError(
-                f"checksum mismatch for {url}: expected {sha256}, found {found}"
-            )
+            raise FetchError(f"checksum mismatch for {url}: expected {sha256}, found {found}")
         part.replace(target)
     finally:
         part.unlink(missing_ok=True)

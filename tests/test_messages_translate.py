@@ -165,7 +165,9 @@ def test_declined_exactly_when_closeness_above_cutoff():
     assert closeness > 0
     at = translate_vector(vector, CONTEXTS, closeness, agent, listener, vocabulary, INVENTORY, settings=SETTINGS)
     assert at == probe  # equal to the cut-off is accepted
-    below = translate_vector(vector, CONTEXTS, closeness - 1e-9, agent, listener, vocabulary, INVENTORY, settings=SETTINGS)
+    below = translate_vector(
+        vector, CONTEXTS, closeness - 1e-9, agent, listener, vocabulary, INVENTORY, settings=SETTINGS
+    )
     assert below.declined is True and below.description is None
     assert below.closeness == closeness  # the closeness is reported either way
     nothing = translate_vector(vector, CONTEXTS, -1.0, agent, listener, vocabulary, INVENTORY, settings=SETTINGS)
@@ -216,7 +218,9 @@ def test_translate_vector_runs_in_inference_mode():
         return real(colours)
 
     listener.encode_colours = spy
-    translate_vector(torch.randn(SETTINGS.message_width), CONTEXTS, 1.0, agent, listener, vocabulary, INVENTORY, settings=SETTINGS)
+    translate_vector(
+        torch.randn(SETTINGS.message_width), CONTEXTS, 1.0, agent, listener, vocabulary, INVENTORY, settings=SETTINGS
+    )
     assert modes == [True]
 
 
@@ -430,7 +434,9 @@ def test_a_threshold_whose_inventory_is_not_a_prefix_of_the_smallest_is_refused(
     vocabulary = Vocabulary.build(["red", "blue"], 1)
     agents = {0: (Speaker(settings), AgentListener(settings))}
     with pytest.raises(ValueError, match="prefix"):
-        calibrate(development, agents, HumanListener(vocabulary, settings), vocabulary, half_a, half_a, settings=settings)
+        calibrate(
+            development, agents, HumanListener(vocabulary, settings), vocabulary, half_a, half_a, settings=settings
+        )
 
 
 def test_calibrate_has_no_parameter_for_the_scoring_listener():
@@ -503,7 +509,10 @@ def test_calibrate_result_has_the_specified_keys_and_is_plain_json(calibrated, t
     assert json.loads(json.dumps(result)) == result
     chosen = next(entry for entry in result["table"] if entry["threshold"] == result["threshold"])
     assert result["cutoffs"] == chosen["cutoffs"]
-    assert choose_threshold(result["table"], decline_limit=SETTINGS.decline_limit) == (result["threshold"], result["feasible"])
+    assert choose_threshold(result["table"], decline_limit=SETTINGS.decline_limit) == (
+        result["threshold"],
+        result["feasible"],
+    )
     assert all(type(value) is float for value in result["cutoffs"].values())
 
 
@@ -566,14 +575,24 @@ def test_calibrate_matches_a_round_by_round_recomputation(calibrated, trained):
                 }
                 for kind, store in (("real", real), ("random", random), ("other", other)):
                     found = [
-                        translate_vector(vectors[kind][j], translate_contexts[i], math.inf, agent, listener, vocabulary, inventory, settings=SETTINGS)
+                        translate_vector(
+                            vectors[kind][j],
+                            translate_contexts[i],
+                            math.inf,
+                            agent,
+                            listener,
+                            vocabulary,
+                            inventory,
+                            settings=SETTINGS,
+                        )
                         for j, i in enumerate(rows)
                     ]
                     store[condition] += [match.closeness for match in found]
                     if kind == "real":
                         matches[(seed, condition)] = found
         cutoffs = {
-            c: youden_cutoff(torch.tensor(real[c], **F64), torch.tensor(random[c] + other[c], **F64)) for c in CONDITIONS
+            c: youden_cutoff(torch.tensor(real[c], **F64), torch.tensor(random[c] + other[c], **F64))
+            for c in CONDITIONS
         }
         cutoff_of = entry["cutoffs"]
         for c in CONDITIONS:
@@ -627,7 +646,9 @@ def test_seed_vectors_are_the_real_messages_and_the_two_controls_keyed_by_seed_a
     for condition, rows in rows_of.items():
         direction = random_direction_like(real[rows], generator=key_generator(f"random-direction:2:{condition}"))
         assert torch.equal(made["random_direction"][rows], direction)
-        assert torch.equal(made["unrelated"][rows], unrelated(real[rows], generator=key_generator(f"unrelated:2:{condition}")))
+        assert torch.equal(
+            made["unrelated"][rows], unrelated(real[rows], generator=key_generator(f"unrelated:2:{condition}"))
+        )
 
 
 def test_match_chunks_equals_the_plain_computation_for_every_prefix_and_chunk():
@@ -653,7 +674,9 @@ def test_match_chunks_equals_the_plain_computation_for_every_prefix_and_chunk():
                 for start in range(0, 300, translate.CHUNK):
                     part = slice(start, start + translate.CHUNK)
                     p_human = beliefs(listener, text, colours[part], floor=settings.probability_floor)
-                    p_agent = agent_beliefs(agents[seed][1], vectors[seed][kind][part], colours[part], floor=settings.probability_floor)
+                    p_agent = agent_beliefs(
+                        agents[seed][1], vectors[seed][kind][part], colours[part], floor=settings.probability_floor
+                    )
                     values, indices = translate.best_matches(translate.divergence(p_agent, p_human)[:, :size])
                     assert torch.equal(best[key][seed][kind][part], values)
                     assert torch.equal(chosen[key][seed][kind][part], indices)

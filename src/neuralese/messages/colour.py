@@ -37,7 +37,11 @@ def to_lab(colours: torch.Tensor) -> torch.Tensor:
     high = torch.where(lightness <= 0.5, lightness * (1 + saturation), lightness + saturation - lightness * saturation)
     low = 2 * lightness - high
     rgb = torch.stack(
-        [_hue_to_channel(low, high, hue + 1 / 3), _hue_to_channel(low, high, hue), _hue_to_channel(low, high, hue - 1 / 3)],
+        [
+            _hue_to_channel(low, high, hue + 1 / 3),
+            _hue_to_channel(low, high, hue),
+            _hue_to_channel(low, high, hue - 1 / 3),
+        ],
         dim=-1,
     )
     linear = torch.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055).pow(2.4))
@@ -123,7 +127,7 @@ def conditions_of(colours: torch.Tensor, targets: torch.Tensor, *, settings: Set
 
 
 def condition_of(colours: Sequence[Colour], target: int, *, settings: Settings) -> str | None:
-    """"close", "far" or "split" for a triple and its target; None when the triple fits none of them."""
+    """ "close", "far" or "split" for a triple and its target; None when the triple fits none of them."""
     return conditions_of(torch.tensor([list(colours)]), torch.tensor([target]), settings=settings)[0]
 
 

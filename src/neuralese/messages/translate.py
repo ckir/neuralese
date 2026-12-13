@@ -208,7 +208,9 @@ def match_chunks(
     chosen = {key: {s: {kind: torch.empty(count, dtype=torch.long) for kind in KINDS} for s in seeds} for key in sizes}
     for start in range(0, count, CHUNK):
         part = slice(start, start + CHUNK)
-        p_human = beliefs(listener, text, colours[part], floor=floor)  # once per chunk, whatever the seeds, kinds and keys
+        p_human = beliefs(
+            listener, text, colours[part], floor=floor
+        )  # once per chunk, whatever the seeds, kinds and keys
         for seed in seeds:
             for kind in KINDS:
                 p_agent = agent_beliefs(agents[seed][1], vectors[seed][kind][part], colours[part], floor=floor)
@@ -224,7 +226,9 @@ def _share(mask: torch.Tensor) -> float:
     return float(mask.to(torch.float64).mean())
 
 
-def _mean_scores(scored: list[dict[str, torch.Tensor]], rows_of: dict[str, torch.Tensor]) -> dict[str, dict[str, float]]:
+def _mean_scores(
+    scored: list[dict[str, torch.Tensor]], rows_of: dict[str, torch.Tensor]
+) -> dict[str, dict[str, float]]:
     """{condition: {measure: score}}: the mean over a condition's rounds and over the seeds (`scored` has one item_scores result per seed)."""
     return {
         condition: {measure: float(torch.cat([part[measure][rows] for part in scored]).mean()) for measure in MEASURES}
@@ -337,7 +341,8 @@ def calibrate(
             for seed in seeds:
                 refused = (best[t][seed]["real"].to(torch.float64) > round_cutoff).tolist()
                 english = [
-                    None if no else inventories[t][index] for no, index in zip(refused, chosen[t][seed]["real"].tolist())
+                    None if no else inventories[t][index]
+                    for no, index in zip(refused, chosen[t][seed]["real"].tolist())
                 ]
                 found.append(item_scores(english, picks[seed], transfer_contexts, listener, vocabulary))
             scores = _mean_scores(found, rows_of)

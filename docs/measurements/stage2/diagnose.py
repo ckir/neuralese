@@ -181,7 +181,9 @@ def diagnose(
         matched = {}
         for name, listener in (("translator", translator_listener), ("scoring", scoring_listener)):
             _progress(f"belief matching with the {name} listener")
-            best, chosen = match_chunks(listener, listener.encode_text(longest), agents, vectors, colours, sizes, floor=floor)
+            best, chosen = match_chunks(
+                listener, listener.encode_text(longest), agents, vectors, colours, sizes, floor=floor
+            )
             matched[name] = (best["inventory"], chosen["inventory"])
         best, chosen = matched["translator"]
         declined_real = {seed: best[seed]["real"].to(torch.float64) > round_cutoff for seed in seeds}
@@ -203,20 +205,27 @@ def diagnose(
                 english[name][seed] = direct(pool, vectors[seed]["real"], direct_k)
 
         _progress("scoring every English with both listeners")
-        listeners = {"scoring": (scoring_listener, scoring_vocabulary), "translator_listener": (translator_listener, translator_vocabulary)}
+        listeners = {
+            "scoring": (scoring_listener, scoring_vocabulary),
+            "translator_listener": (translator_listener, translator_vocabulary),
+        }
         items: dict[str, dict[str, dict[str, torch.Tensor]]] = {}  # [listener][english][measure]: [seeds, rounds]
         for which, (listener, vocabulary) in listeners.items():
             items[which] = {}
             for name in ENGLISHES:
                 scored = [
-                    item_scores(english[name][seed], picks[seed], transfer_contexts, listener, vocabulary) for seed in seeds
+                    item_scores(english[name][seed], picks[seed], transfer_contexts, listener, vocabulary)
+                    for seed in seeds
                 ]
                 items[which][name] = {measure: torch.stack([part[measure] for part in scored]) for measure in MEASURES}
 
         scores = {
             which: {
                 name: {
-                    measure: {condition: _mean(items[which][name][measure], everything[condition]) for condition in RECORD_CONDITIONS}
+                    measure: {
+                        condition: _mean(items[which][name][measure], everything[condition])
+                        for condition in RECORD_CONDITIONS
+                    }
                     for measure in MEASURES
                 }
                 for name in ENGLISHES
@@ -249,9 +258,7 @@ def diagnose(
                 outcome[condition][group] = {
                     "pairs": int(mask.sum()),
                     **{
-                        name: {
-                            measure: _masked_mean(items["scoring"][name][measure], mask) for measure in MEASURES
-                        }
+                        name: {measure: _masked_mean(items["scoring"][name][measure], mask) for measure in MEASURES}
                         for name in BREAKDOWN_ENGLISHES
                     },
                 }
@@ -259,7 +266,8 @@ def diagnose(
         gap = {
             name: {
                 measure: {
-                    condition: scores["translator_listener"][name][measure][condition] - scores["scoring"][name][measure][condition]
+                    condition: scores["translator_listener"][name][measure][condition]
+                    - scores["scoring"][name][measure][condition]
                     for condition in RECORD_CONDITIONS
                 }
                 for measure in MEASURES
@@ -274,7 +282,9 @@ def diagnose(
             texts = [text for seed in seeds for text in english[name][seed] if text is not None]
             vocabulary_share[name] = {
                 "descriptions": len(texts),
-                "outside_scoring_vocabulary": sum(any(w not in words for w in t.split()) for t in texts) / len(texts) if texts else None,
+                "outside_scoring_vocabulary": sum(any(w not in words for w in t.split()) for t in texts) / len(texts)
+                if texts
+                else None,
                 "inside_inventory": sum(t in known for t in texts) / len(texts) if texts else None,
             }
 
@@ -315,7 +325,10 @@ def _table(title: str, header: list[str], rows: list[list[object]]) -> list[str]
 
 def render(result: dict) -> str:
     """The human-readable report: one table per section, three decimals."""
-    out = [FIRST_LINE, f"seeds {result['seeds']}; direct k = {result['direct_k']}; inventory {result['inventory_size']} descriptions"]
+    out = [
+        FIRST_LINE,
+        f"seeds {result['seeds']}; direct k = {result['direct_k']}; inventory {result['inventory_size']} descriptions",
+    ]
     rounds = result["development_rounds"]
     out += _table("development rounds", list(rounds), [list(rounds.values())])
     out += _table(
@@ -352,7 +365,9 @@ def render(result: dict) -> str:
             part = result["accepted_declined"][condition][group]
             cells = [part[name][measure] for name in BREAKDOWN_ENGLISHES for measure in MEASURES]
             rows.append([condition, group, part["pairs"], *cells])
-    header = ["condition", "real translator", "pairs"] + [f"{name} {measure}" for name in BREAKDOWN_ENGLISHES for measure in MEASURES]
+    header = ["condition", "real translator", "pairs"] + [
+        f"{name} {measure}" for name in BREAKDOWN_ENGLISHES for measure in MEASURES
+    ]
     out += _table("accepted and declined (seed, round) pairs, transfer, scoring listener", header, rows)
     for measure in MEASURES:
         out += _table(
@@ -386,7 +401,9 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.root)
     out = Path(args.out) if args.out else None
     if out is not None and out.resolve().is_relative_to(root.resolve()):
-        print(f"{out} is under {root}: the diagnostics write nothing there. Give --out a path elsewhere.", file=sys.stderr)
+        print(
+            f"{out} is under {root}: the diagnostics write nothing there. Give --out a path elsewhere.", file=sys.stderr
+        )
         return 2
     if out is not None and not out.parent.is_dir():
         print(f"{out.parent} does not exist: create it or give --out another path.", file=sys.stderr)

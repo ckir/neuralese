@@ -78,9 +78,7 @@ def _draw(
             hue, saturation, lightness = candidates[int(mask.nonzero()[0])].tolist()
             return (hue, saturation, lightness)
         drawn += size
-    raise ContextError(
-        f"no {condition} context for target {target} within {settings.max_candidates} candidates"
-    )
+    raise ContextError(f"no {condition} context for target {target} within {settings.max_candidates} candidates")
 
 
 def _in_band(distance: torch.Tensor, low: float, high: float) -> torch.Tensor:

@@ -33,9 +33,16 @@ def _shard(text: str) -> tuple[int, int]:
 
 
 def _add_model_arguments(parser: argparse.ArgumentParser, *, default: bool) -> None:
-    parser.add_argument("--model", choices=sorted(pins.MODELS), default="pythia" if default else None, required=not default)
+    parser.add_argument(
+        "--model", choices=sorted(pins.MODELS), default="pythia" if default else None, required=not default
+    )
     parser.add_argument("--format", choices=FORMATS, default="float32" if default else None, required=not default)
-    parser.add_argument("--device", choices=DEVICES, default="auto", help="where to run the model (default auto: the GPU when there is one)")
+    parser.add_argument(
+        "--device",
+        choices=DEVICES,
+        default="auto",
+        help="where to run the model (default auto: the GPU when there is one)",
+    )
 
 
 def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.ArgumentParser]]:
@@ -60,34 +67,83 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
     count.add_argument("--sample", type=_positive_int, help="questions to draw (required unless --final-test)")
     count.add_argument("--out", required=True, help="where the JSON result goes; the phase log goes beside it")
     count.add_argument("--final-test", action="store_true", help="use the test questions, once")
-    count.add_argument("--examples", type=_positive_int, help="put this many solved examples of the category before each prompt (one fixed set per category; with --final-test they come from the non-test questions)")
-    count.add_argument("--shard", type=_shard, help="I/K: only the questions at positions p of the sample with p %% K == I (needs --filter-only)")
+    count.add_argument(
+        "--examples",
+        type=_positive_int,
+        help="put this many solved examples of the category before each prompt (one fixed set per category; with --final-test they come from the non-test questions)",
+    )
+    count.add_argument(
+        "--shard",
+        type=_shard,
+        help="I/K: only the questions at positions p of the sample with p %% K == I (needs --filter-only)",
+    )
     count.add_argument("--filter-only", action="store_true", help="filter the questions and stop: no pairing")
     count.set_defaults(handler="run_count")
 
     pair = actions.add_parser("pair", help="make and filter pairs from the results of count --filter-only")
     _add_model_arguments(pair, default=False)
     pair.add_argument("--out", required=True, help="where the JSON result goes; the phase log goes beside it")
-    pair.add_argument("inputs", nargs="+", metavar="KEPT.json", help="result files of `count --filter-only`, one per shard")
+    pair.add_argument(
+        "inputs", nargs="+", metavar="KEPT.json", help="result files of `count --filter-only`, one per shard"
+    )
     pair.set_defaults(handler="run_pair")
 
     messages = groups.add_parser("messages", help="stage 2 steps")
     message_actions = messages.add_subparsers(dest="action", metavar="ACTION")
-    train = message_actions.add_parser("train", help="train the listeners, then the agents, then the translator, each behind its gate")
-    train.add_argument("--step", choices=MESSAGES_STEPS, default="all", help="which step to run (default all: in order, stopping at the first failed gate)")
-    train.add_argument("--artifacts", default="artifacts", metavar="DIR", help="where the trained parts go, under DIR/messages (default artifacts)")
+    train = message_actions.add_parser(
+        "train", help="train the listeners, then the agents, then the translator, each behind its gate"
+    )
+    train.add_argument(
+        "--step",
+        choices=MESSAGES_STEPS,
+        default="all",
+        help="which step to run (default all: in order, stopping at the first failed gate)",
+    )
+    train.add_argument(
+        "--artifacts",
+        default="artifacts",
+        metavar="DIR",
+        help="where the trained parts go, under DIR/messages (default artifacts)",
+    )
     train.set_defaults(handler="run_train")
-    score = message_actions.add_parser("score", help="score the translator against its baselines and controls, and print the verdict")
-    score.add_argument("--final", action="store_true", help="score the test split, once (refused when a final score exists)")
-    score.add_argument("--json", action="store_true", help="print one JSON object with the verdict and the records instead of the report")
-    score.add_argument("--artifacts", default="artifacts", metavar="DIR", help="where the trained parts are, under DIR/messages (default artifacts)")
+    score = message_actions.add_parser(
+        "score", help="score the translator against its baselines and controls, and print the verdict"
+    )
+    score.add_argument(
+        "--final", action="store_true", help="score the test split, once (refused when a final score exists)"
+    )
+    score.add_argument(
+        "--json",
+        action="store_true",
+        help="print one JSON object with the verdict and the records instead of the report",
+    )
+    score.add_argument(
+        "--artifacts",
+        default="artifacts",
+        metavar="DIR",
+        help="where the trained parts are, under DIR/messages (default artifacts)",
+    )
     score.set_defaults(handler="run_score")
-    translate = message_actions.add_parser("translate", help="translate one round's message (or a given vector) into English, with its closeness and stored score")
-    translate.add_argument("--round", metavar="JSON", help='the round: {"colours": [[h, s, l], [h, s, l], [h, s, l]], "target": 0, 1 or 2}')
-    translate.add_argument("--vector", metavar="JSON", help="a list of numbers to translate in place of the speaker's message (needs --round)")
+    translate = message_actions.add_parser(
+        "translate",
+        help="translate one round's message (or a given vector) into English, with its closeness and stored score",
+    )
+    translate.add_argument(
+        "--round", metavar="JSON", help='the round: {"colours": [[h, s, l], [h, s, l], [h, s, l]], "target": 0, 1 or 2}'
+    )
+    translate.add_argument(
+        "--vector",
+        metavar="JSON",
+        help="a list of numbers to translate in place of the speaker's message (needs --round)",
+    )
     translate.add_argument("--seed", type=int, default=0, help="which of the agent seeds speaks (default 0)")
     translate.add_argument("--json", action="store_true", help="print one JSON object instead of the lines")
-    translate.add_argument("--artifacts", default="artifacts", metavar="DIR", help="where the trained parts are, under DIR/messages (default artifacts)")
+    translate.add_argument(
+        "--artifacts",
+        default="artifacts",
+        metavar="DIR",
+        help="where the trained parts are, under DIR/messages (default artifacts)",
+    )
     translate.set_defaults(handler="run_translate")
     return parser, {"stage0": stage0, "messages": messages}
 

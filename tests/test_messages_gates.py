@@ -42,13 +42,23 @@ def report(listener, rounds=ROUNDS, **kwargs):
 def test_yardstick_report_keys_and_pass_rule():
     perfect = report(Picker(hits=True))
     assert set(perfect) == {
-        "accuracy", "passed", "by_condition", "by_condition_and_human_outcome",
-        "agreement_with_human_clicks", "inventory_coverage", "rounds",
+        "accuracy",
+        "passed",
+        "by_condition",
+        "by_condition_and_human_outcome",
+        "agreement_with_human_clicks",
+        "inventory_coverage",
+        "rounds",
     }
     assert (perfect["accuracy"], perfect["passed"], perfect["rounds"]) == (1.0, True, 4)
     assert perfect["by_condition"] == {"far": 1.0, "split": 1.0, "close": 1.0}
     assert set(perfect["by_condition_and_human_outcome"]) == {
-        "far/right", "far/wrong", "split/right", "split/wrong", "close/right", "close/wrong",
+        "far/right",
+        "far/wrong",
+        "split/right",
+        "split/wrong",
+        "close/right",
+        "close/wrong",
     }
     assert perfect["by_condition_and_human_outcome"]["far/right"] == 1.0
     assert perfect["by_condition_and_human_outcome"]["far/wrong"] == 1.0
@@ -73,7 +83,10 @@ def test_yardstick_agreement_with_human_clicks_overall_and_per_condition():
 def test_yardstick_inventory_coverage_is_keyed_by_threshold_text():
     # Descriptions a, a, b, c: inventory {a, b} covers 3 of 4, inventory {a} covers 2 of 4.
     assert report(Picker(hits=True))["inventory_coverage"] == {"1": 0.75, "2": 0.5}
-    assert report(Picker(hits=True), inventories={1: set(), 2: {"a", "b", "c"}})["inventory_coverage"] == {"1": 0.0, "2": 1.0}
+    assert report(Picker(hits=True), inventories={1: set(), 2: {"a", "b", "c"}})["inventory_coverage"] == {
+        "1": 0.0,
+        "2": 1.0,
+    }
 
 
 def test_yardstick_report_on_no_rounds_does_not_pass():

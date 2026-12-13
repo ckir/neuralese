@@ -37,14 +37,40 @@ def test_cli_count_has_the_options_for_examples_and_shards():
 
 def test_cli_count_parses_final_test_together_with_examples():
     parser, _ = cli._build_parser()
-    args = parser.parse_args(["stage0", "count", "--model", "pythia", "--format", "float32", "--out", "x.json", "--final-test", "--examples", "3"])
+    args = parser.parse_args(
+        [
+            "stage0",
+            "count",
+            "--model",
+            "pythia",
+            "--format",
+            "float32",
+            "--out",
+            "x.json",
+            "--final-test",
+            "--examples",
+            "3",
+        ]
+    )
     assert (args.final_test, args.examples, args.sample) == (True, 3, None)
 
 
 def test_cli_count_rejects_a_bad_examples_or_shard_value(capsys):
     import pytest
 
-    base = ["stage0", "count", "--model", "pythia", "--format", "float32", "--out", "x.json", "--sample", "5", "--filter-only"]
+    base = [
+        "stage0",
+        "count",
+        "--model",
+        "pythia",
+        "--format",
+        "float32",
+        "--out",
+        "x.json",
+        "--sample",
+        "5",
+        "--filter-only",
+    ]
     bad = [
         ["--examples", "0"],
         ["--examples", "-1"],
@@ -82,8 +108,16 @@ def test_cli_pair_needs_model_format_out_and_at_least_one_input(capsys):
 
 def test_cli_pair_takes_several_inputs():
     parser, _ = cli._build_parser()
-    args = parser.parse_args(["stage0", "pair", "--model", "qwen", "--format", "bfloat16", "--out", "o.json", "a.json", "b.json", "c.json"])
-    assert (args.model, args.format, args.out, args.inputs, args.handler) == ("qwen", "bfloat16", "o.json", ["a.json", "b.json", "c.json"], "run_pair")
+    args = parser.parse_args(
+        ["stage0", "pair", "--model", "qwen", "--format", "bfloat16", "--out", "o.json", "a.json", "b.json", "c.json"]
+    )
+    assert (args.model, args.format, args.out, args.inputs, args.handler) == (
+        "qwen",
+        "bfloat16",
+        "o.json",
+        ["a.json", "b.json", "c.json"],
+        "run_pair",
+    )
 
 
 def test_cli_every_command_has_a_device_option_defaulting_to_auto():
@@ -138,8 +172,16 @@ def test_cli_messages_translate_parses_round_vector_seed_json_and_artifacts():
     parser, _ = cli._build_parser()
     default = parser.parse_args(["messages", "translate"])
     assert (default.group, default.action, default.handler) == ("messages", "translate", "run_translate")
-    assert (default.round, default.vector, default.seed, default.json, default.artifacts) == (None, None, 0, False, "artifacts")
-    args = parser.parse_args(["messages", "translate", "--round", "{}", "--vector", "[]", "--seed", "2", "--json", "--artifacts", "x"])
+    assert (default.round, default.vector, default.seed, default.json, default.artifacts) == (
+        None,
+        None,
+        0,
+        False,
+        "artifacts",
+    )
+    args = parser.parse_args(
+        ["messages", "translate", "--round", "{}", "--vector", "[]", "--seed", "2", "--json", "--artifacts", "x"]
+    )
     assert (args.round, args.vector, args.seed, args.json, args.artifacts) == ("{}", "[]", 2, True, "x")
     with pytest.raises(SystemExit) as stopped:
         parser.parse_args(["messages", "translate", "--seed", "one"])
@@ -164,4 +206,6 @@ def test_cli_bad_examples_value_says_what_is_wrong(capsys):
 def test_cli_bad_shard_value_says_what_is_wrong(capsys):
     base = ["stage0", "count", "--model", "pythia", "--format", "float32", "--out", "x.json", "--sample", "5"]
     assert "argument --shard: '1' is not of the form I/K" in _usage_error(capsys, [*base, "--shard", "1"])
-    assert "argument --shard: '2/2' is not a shard: I must be below K" in _usage_error(capsys, [*base, "--shard", "2/2"])
+    assert "argument --shard: '2/2' is not a shard: I must be below K" in _usage_error(
+        capsys, [*base, "--shard", "2/2"]
+    )

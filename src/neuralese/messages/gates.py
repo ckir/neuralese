@@ -68,9 +68,7 @@ def yardstick_report(
             **{condition: agreement(of(condition)) for condition in _ORDER},
         },
         "inventory_coverage": {
-            str(threshold): _share(
-                sum(round_.description in inventories[threshold] for round_ in rounds), len(rounds)
-            )
+            str(threshold): _share(sum(round_.description in inventories[threshold] for round_ in rounds), len(rounds))
             for threshold in settings.inventory_grid
         },
         "rounds": len(rounds),

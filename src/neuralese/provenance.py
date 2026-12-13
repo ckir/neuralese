@@ -16,9 +16,7 @@ def sha256_file(path: Path) -> str:
 
 def _git(cwd: Path | None, *args: str) -> str | None:
     try:
-        result = subprocess.run(
-            ["git", *args], cwd=cwd, capture_output=True, text=True, check=True
-        )
+        result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
     except (OSError, subprocess.CalledProcessError):
         return None
     return result.stdout
@@ -37,9 +35,7 @@ def code_version(cwd: Path | None = None) -> str:
     top = _git(where, "rev-parse", "--show-toplevel")
     if commit is None or top is None:
         return "unknown"
-    status = _git(
-        Path(top.strip()), "status", "--porcelain", "--", "src", "pyproject.toml", "uv.lock"
-    )
+    status = _git(Path(top.strip()), "status", "--porcelain", "--", "src", "pyproject.toml", "uv.lock")
     if status is None:
         return "unknown"
     commit = commit.strip()

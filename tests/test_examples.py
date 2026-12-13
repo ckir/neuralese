@@ -45,7 +45,9 @@ def test_examples_come_only_from_train():
     # a development or test question never fills a place: with two train questions three shots cannot be filled
     assert category_examples([make(1), make(2), make(4, split="development"), make(5, split="test")], shots=3) == {}
     # and a category with no train question at all is not in the result
-    assert uids_of(category_examples([make(1), make(2), make(6, category="songs", split="development")], shots=2)) == {"books": [1, 2]}
+    assert uids_of(category_examples([make(1), make(2), make(6, category="songs", split="development")], shots=2)) == {
+        "books": [1, 2]
+    }
 
 
 def test_rarest_answers_are_taken_first():
@@ -82,10 +84,19 @@ def test_rare_fact_first_words_are_preferred():
     # the common ones follow when the rare ones run out (only one of them can be taken: they share a first word of fact)
     assert uids_of(category_examples(pool, shots=3)) == {"books": [4, 5, 1]}
     # the count is per category: "university" in another category does not make these facts common there
-    other = [make(1, fact="University of A"), make(2, fact="Plain B"), *(make(10 + i, category="songs", fact="University X") for i in range(3))]
+    other = [
+        make(1, fact="University of A"),
+        make(2, fact="Plain B"),
+        *(make(10 + i, category="songs", fact="University X") for i in range(3)),
+    ]
     assert uids_of(category_examples(other, shots=2))["books"] == [1, 2]
     # the two counts add: uid 1 scores 2 + 2, uid 2 scores 2 + 1, uid 3 scores 1 + 1, uid 4 scores 1 + 2
-    both = [make(1, fact="Same A", answer="Red 1"), make(2, fact="Plain B", answer="Red 2"), make(3), make(4, fact="Same C")]
+    both = [
+        make(1, fact="Same A", answer="Red 1"),
+        make(2, fact="Plain B", answer="Red 2"),
+        make(3),
+        make(4, fact="Same C"),
+    ]
     assert uids_of(category_examples(both, shots=2)) == {"books": [3, 2]}
 
 
@@ -135,7 +146,12 @@ def test_every_attribute_is_different_between_all_taken_examples():
     assert [e.uid for e in chosen] == [2, 6, 7, 5, 3]
     # 4 shares its first word of answer with 3, so a sixth example cannot be found
     assert category_examples(pool, shots=6) == {}
-    for field in (lambda e: e.fact_id, lambda e: e.answer, lambda e: first_word(e.answer), lambda e: first_word(e.fact)):
+    for field in (
+        lambda e: e.fact_id,
+        lambda e: e.answer,
+        lambda e: first_word(e.answer),
+        lambda e: first_word(e.fact),
+    ):
         values = [field(e) for e in chosen]
         assert len(set(values)) == len(values)
 
@@ -161,7 +177,12 @@ def test_same_prefixes_for_every_question_of_a_category():
         make(41, split="development"),
         make(50, category="films", split="development"),  # a category with no example
     ]
-    questions = [make(40, split="development"), make(41, split="development"), make(42, category="songs", split="development"), make(50, category="films", split="development")]
+    questions = [
+        make(40, split="development"),
+        make(41, split="development"),
+        make(42, category="songs", split="development"),
+        make(50, category="films", split="development"),
+    ]
     got = build_prefixes(questions, pool, shots=3)
     assert set(got) == {40, 41, 42}
     assert got[40] == got[41] and got[40] != got[42]
@@ -218,7 +239,13 @@ def test_result_does_not_depend_on_pool_order():
     words = ["red", "blue", "green", "cyan", "pink"]
     rng = random.Random(1)
     pool = [
-        make(i, category=("books", "songs")[i % 2], answer=f"{rng.choice(words)} {i}", fact=f"{rng.choice(words)} fact {i}", fact_id=f"Q{i % 7}")
+        make(
+            i,
+            category=("books", "songs")[i % 2],
+            answer=f"{rng.choice(words)} {i}",
+            fact=f"{rng.choice(words)} fact {i}",
+            fact_id=f"Q{i % 7}",
+        )
         for i in range(40)
     ]
     questions = [make(100 + i, category=("books", "songs")[i % 2], split="development") for i in range(6)]
@@ -278,7 +305,11 @@ def test_a_question_that_shares_a_first_word_through_an_alias_is_not_taken_as_an
     assert [e.uid for e in category_examples(pool, shots=3)["books"]] == [1, 3, 4]
     # a name that clean_names_of drops (here a single generic word) is not compared
     generic = with_aliases(make(2, answer="Ans2"), "City")
-    assert [e.uid for e in category_examples([make(1, answer="City Hall"), generic, make(3)], shots=3)["books"]] == [1, 2, 3]
+    assert [e.uid for e in category_examples([make(1, answer="City Hall"), generic, make(3)], shots=3)["books"]] == [
+        1,
+        2,
+        3,
+    ]
 
 
 def test_example_whose_answer_contains_the_question_answer_is_not_used():
@@ -334,8 +365,12 @@ def test_shares_with_reads_every_example_text_and_the_clean_aliases():
 
     in_prompt = dataclasses.replace(base, prompt="P2 about Zorbland here")  # (a) the answer, in the prompt only
     in_step2 = dataclasses.replace(base, step2_prompt="S2-2 Zorbland")  # (b) the answer, in the second-step prompt only
-    in_fact = dataclasses.replace(base, fact="Old Quibble Hall")  # (c) the fact as a whole word of the example's fact only
-    in_step1 = dataclasses.replace(base, step1_prompt="S1-2 on Zephyr Isle")  # (d) a clean alias, in the first-step prompt only
+    in_fact = dataclasses.replace(
+        base, fact="Old Quibble Hall"
+    )  # (c) the fact as a whole word of the example's fact only
+    in_step1 = dataclasses.replace(
+        base, step1_prompt="S1-2 on Zephyr Isle"
+    )  # (d) a clean alias, in the first-step prompt only
     assert "Zephyr Isle" not in (q.answer, q.fact) and "Zephyr Isle" in q.answer_aliases
     for shared in (in_prompt, in_step2, in_fact, in_step1):
         assert only_through_text(shared) is True
@@ -350,7 +385,9 @@ def test_shares_with_reads_every_example_text_and_the_clean_aliases():
 def test_a_uri_in_any_field_keeps_a_question_out_of_the_examples(field):
     uri = "http://www.wikidata.org/.well-known/genid/abc"
     clean = make(1)
-    assert "://" not in "".join((clean.prompt, clean.step1_prompt, clean.step2_prompt, clean.answer, clean.fact, *clean.answer_aliases))
+    assert "://" not in "".join(
+        (clean.prompt, clean.step1_prompt, clean.step2_prompt, clean.answer, clean.fact, *clean.answer_aliases)
+    )
     if field == "alias":
         tainted = dataclasses.replace(clean, answer_aliases=(clean.answer, uri))
     else:
