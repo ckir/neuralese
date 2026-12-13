@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pre-push: type-check every commit being pushed, each in a temporary copy of that commit (scripts/in-snapshot.sh).
+# pre-push (lefthook.yml): type-check every commit being pushed, each in a temporary copy of that commit (scripts/in-snapshot.sh).
 # git passes one "<local ref> <local sha> <remote ref> <remote sha>" line per pushed ref on stdin.
 set -uo pipefail
 repo=$(git rev-parse --show-toplevel)

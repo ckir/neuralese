@@ -22,8 +22,11 @@ pre-commit:
       glob: "{pyproject.toml,uv.lock}"
       run: bash scripts/in-snapshot.sh index uv lock --check --project .
 
+# A script, not a command: lefthook skips a pre-push COMMAND when it finds no "push files", which it works
+# out from HEAD, so pushing a branch that is not checked out would skip it (lefthook v2.1.17,
+# internal/run/controller/command/build_command.go:79). Scripts (.lefthook/pre-push/) have no such skip.
 pre-push:
-  commands:
-    types:
+  scripts:
+    "types.sh":
+      runner: bash
       use_stdin: true # git's list of pushed refs
-      run: bash scripts/pre-push-types.sh
