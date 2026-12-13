@@ -105,7 +105,7 @@ def test_yardstick_reports_score_each_listener_on_its_own_half(setup, monkeypatc
 
     def report_spy(listener, vocabulary, *rest, **kwargs):
         heard.append((listener, vocabulary))
-        who = next(seed for seed, (l, v) in trained.items() if l is listener)
+        who = next(seed for seed, (candidate, v) in trained.items() if candidate is listener)
         return {**real_report(listener, vocabulary, *rest, **kwargs), "heard_by_seed": who}
 
     monkeypatch.setattr(commands, "train_listener", train_spy)
@@ -654,7 +654,9 @@ def test_the_translator_step_hands_calibrate_the_translators_own_parts(ready, mo
     for seed, (speaker, listener) in seen["agents"].items():
         assert isinstance(speaker, Speaker) and isinstance(listener, AgentListener)
         again = load_agents(root / f"agents-seed{seed}.pt", commands.agent_record(seed), settings=TINY, remedy="x")[1]
-        assert all(torch.equal(a, b) for a, b in zip(listener.state_dict().values(), again.state_dict().values()))
+        assert all(
+            torch.equal(a, b) for a, b in zip(listener.state_dict().values(), again.state_dict().values(), strict=True)
+        )
     translators, vocabulary = load_listener(
         root / "listener-translator.pt",
         commands.listener_record("translator's listener", 10, "A"),
@@ -982,12 +984,12 @@ def test_score_hands_score_split_the_translators_parts_and_the_scoring_listener(
     assert score_cmd(scorable) == 0
     ((split, args, kwargs),) = calls
     (
-        corpus,
+        _corpus,
         agents,
         translator_listener,
-        translator_vocabulary,
+        _translator_vocabulary,
         scoring_listener,
-        scoring_vocabulary,
+        _scoring_vocabulary,
         translator,
         sha,
         parts,
@@ -1251,7 +1253,7 @@ def test_translate_runs_at_the_pinned_thread_count(scorable, monkeypatch, capsys
 
     monkeypatch.setattr(commands, "translate_vector", spy)
     before = torch.get_num_threads()
-    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    code, _out, err = run_translate(scorable, capsys, *with_round(FAR))
     assert (code, err) == (0, "")
     assert counts and set(counts) == {3}
     assert torch.get_num_threads() == before
@@ -1274,7 +1276,7 @@ def test_translate_runs_the_speaker_at_the_pinned_thread_count(scorable, monkeyp
         2
     )  # the caller's count is not the pinned 3, so "inside the pin" cannot be the caller's own count
     try:
-        code, out, err = run_translate(
+        code, _out, err = run_translate(
             scorable, capsys, *with_round(FAR)
         )  # no --vector: the speaker produces the message
         assert (code, err) == (0, "")
@@ -1353,7 +1355,7 @@ def test_translate_shows_development_then_final_score(scorable, capsys):
     assert score_lines[0] == "score (development): PASS"
     assert len(score_lines) == 5  # the heading and one line for each of the four deciding cells
     verdict = json.loads((scorable / "messages" / "scores" / "development" / "verdict.json").read_text())
-    for what, line in zip(verdict["deciding"], score_lines[1:]):
+    for what, line in zip(verdict["deciding"], score_lines[1:], strict=True):
         cell = verdict["cells"][what]
         place, measure, condition = what.split("/")[1:]
         assert f"{place} {measure} on {condition}" in line
@@ -1589,13 +1591,13 @@ def stored_verdict(artifacts: Path, folder: str, **changes) -> Path:
 
 def test_translate_with_an_unreadable_verdict_names_the_command_for_the_folder(scorable, capsys):
     path = stored_verdict(scorable, "development", passed="false")
-    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    code, _out, err = run_translate(scorable, capsys, *with_round(FAR))
     assert code == 3 and err.count("\n") == 1 and f"{path} is unreadable" in err
     assert err.strip().endswith("Run: neuralese messages score")
     path.unlink()
     path.parent.rmdir()
     path = stored_verdict(scorable, "final", passed="false")
-    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    code, _out, err = run_translate(scorable, capsys, *with_round(FAR))
     assert code == 3 and err.count("\n") == 1 and f"{path} is unreadable" in err
     assert err.strip().endswith(f"restore or remove {path} by hand; the final score is written once")
     assert "train" not in err
@@ -1671,13 +1673,13 @@ def test_translate_before_training_names_the_command(tmp_path, capsys):
 
 def test_translate_without_the_translator_names_the_translator_step(scorable, capsys):
     (scorable / "messages" / "translator.json").unlink()
-    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    code, _out, err = run_translate(scorable, capsys, *with_round(FAR))
     assert code == 3 and "Run: neuralese messages train --step translator" in err
 
 
 def test_translate_with_a_changed_agent_stops_with_the_stored_record_message(scorable, capsys):
     (scorable / "messages" / "agents-seed1.pt").write_bytes(b"another file")
-    code, out, err = run_translate(scorable, capsys, *with_round(FAR))
+    code, _out, err = run_translate(scorable, capsys, *with_round(FAR))
     assert code == 3 and "translator.json" in err and "Run: neuralese messages train" in err
 
 

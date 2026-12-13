@@ -48,7 +48,11 @@ def test_generated_context_has_the_condition():
             assert condition_of(context.colours, context.target, settings=SETTINGS) == condition
             assert min(distances(context)) >= SETTINGS.min_difference
             assert context.colours[context.target] == TARGET
-            assert all(l == 50 and 0 <= h <= 359 and 0 <= s <= 99 for h, s, l in context.colours if (h, s, l) != TARGET)
+            assert all(
+                lightness == 50 and 0 <= h <= 359 and 0 <= s <= 99
+                for h, s, lightness in context.colours
+                if (h, s, lightness) != TARGET
+            )
 
 
 def test_generated_contexts_are_keyed():

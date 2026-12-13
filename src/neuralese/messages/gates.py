@@ -38,7 +38,7 @@ def yardstick_report(
     A group with no rounds reports None.
     """
     picks = _picks(listener, rounds)
-    found = [(round_, pick) for round_, pick in zip(rounds, picks)]
+    found = [(round_, pick) for round_, pick in zip(rounds, picks, strict=False)]
 
     def accuracy(selected: list[tuple[Round, int]]) -> float | None:
         return _share(sum(pick == round_.target for round_, pick in selected), len(selected))

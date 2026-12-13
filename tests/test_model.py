@@ -98,7 +98,7 @@ def test_batched_logits_match_single_not_just_the_top_token(tiny_lm):
     # the top token of a tiny random model is nearly always the last input token, so compare every logit
     prompts = [P_SHORT, P_LONG, P_MEDIUM]
     batched = model_module._last_logits_batched(tiny_lm, prompts)
-    for row, prompt in zip(batched, prompts):
+    for row, prompt in zip(batched, prompts, strict=True):
         assert torch.allclose(row, capture(tiny_lm, prompt).logits_last, atol=1e-5), prompt
 
 
@@ -176,7 +176,7 @@ def test_load_gives_a_tokenizer_without_padding_the_end_of_text_token(monkeypatc
 
 
 def test_self_check_passes_on_tiny_models(tiny_lm):
-    assert len(self_check(tiny_lm)) == 4 and all(l.startswith("ok:") for l in self_check(tiny_lm))
+    assert len(self_check(tiny_lm)) == 4 and all(line.startswith("ok:") for line in self_check(tiny_lm))
 
 
 def test_self_check_names_a_broken_step(tiny_lm, monkeypatch):

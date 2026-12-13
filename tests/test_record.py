@@ -116,7 +116,7 @@ def test_failed_control_fails_the_verdict():
 
 
 def test_reference_does_not_affect_verdict():
-    failing_reference = _record(_passing() + [_comparison("ceiling", "reference", passed=False)])
+    failing_reference = _record([*_passing(), _comparison("ceiling", "reference", passed=False)])
     assert failing_reference.verdict is True
     rendered = render(failing_reference)
     assert "PASS" in rendered
@@ -133,7 +133,7 @@ def test_reference_does_not_affect_verdict():
 
 
 def test_failed_earlier_stage_comparison_fails_the_verdict():
-    rec = _record(_passing() + [_comparison("stage-0", "earlier-stage", passed=False, rule="not_worse")])
+    rec = _record([*_passing(), _comparison("stage-0", "earlier-stage", passed=False, rule="not_worse")])
     assert rec.verdict is False
     rendered = render(rec)
     assert "not as good as stage-0" in rendered
@@ -141,7 +141,7 @@ def test_failed_earlier_stage_comparison_fails_the_verdict():
 
 
 def test_passing_earlier_stage_keeps_the_verdict():
-    rec = _record(_passing() + [_comparison("stage-0", "earlier-stage", passed=True, rule="not_worse")])
+    rec = _record([*_passing(), _comparison("stage-0", "earlier-stage", passed=True, rule="not_worse")])
     assert rec.verdict is True
 
 
@@ -270,7 +270,7 @@ def test_model_may_hold_a_stored_record():
 
 
 def test_json_round_trips_all_fields():
-    rec = _record(_passing() + [_comparison("ceiling", "reference", passed=False)], split="test")
+    rec = _record([*_passing(), _comparison("ceiling", "reference", passed=False)], split="test")
     data = json.loads(to_json(rec))
     assert set(data) == {field.name for field in fields(ScoreRecord)}
     assert data["split"] == "test"
@@ -300,7 +300,7 @@ def test_write_final_once(tmp_path):
     rec = _record(_passing(), split="test")
     path = write_final(rec, tmp_path)
     original = path.read_text()
-    with pytest.raises(FinalExistsError, match="messages_transfer_target.final.json"):
+    with pytest.raises(FinalExistsError, match=r"messages_transfer_target\.final\.json"):
         write_final(rec, tmp_path)
     assert path.read_text() == original
 
@@ -319,18 +319,18 @@ def _bare(rec: ScoreRecord) -> ScoreRecord:
 @pytest.mark.parametrize("kind", ["Baseline", "controls", "earlier_stage", "", "ceiling"])
 def test_make_record_rejects_an_unknown_comparison_kind(kind):
     with pytest.raises(ValueError, match=repr(kind)):
-        _record(_passing() + [_comparison("typo", kind, passed=False)])
+        _record([*_passing(), _comparison("typo", kind, passed=False)])
 
 
 def test_unknown_kind_is_not_a_bare_score_error():
     with pytest.raises(ValueError) as caught:
-        _record(_passing() + [_comparison("typo", "Baseline", passed=True)])
+        _record([*_passing(), _comparison("typo", "Baseline", passed=True)])
     assert not isinstance(caught.value, BareScoreError)
 
 
 def test_failed_comparison_of_unlisted_kind_fails_the_verdict_and_is_named():
     rec = _record(_passing())
-    forged = replace(rec, comparisons=rec.comparisons + (_comparison("typo", "Baseline", passed=False),))
+    forged = replace(rec, comparisons=(*rec.comparisons, _comparison("typo", "Baseline", passed=False)))
     with pytest.raises(ValueError, match="verdict does not match comparisons"):
         render(forged)
     consistent = replace(forged, verdict=False)
@@ -419,7 +419,7 @@ def test_make_record_names_the_comparison_whose_translator_differs():
 
 def test_a_reference_comparison_may_have_its_own_translator_mean():
     reference = replace(_comparison("ceiling", "reference", passed=False), translator=0.123, other=0.223)
-    assert _record(_passing() + [reference]).verdict is True
+    assert _record([*_passing(), reference]).verdict is True
 
 
 def test_translator_is_compared_within_tolerance():
@@ -453,16 +453,16 @@ def test_make_record_rejects_a_passed_that_does_not_match_its_margin():
 
 def test_passed_is_re_derived_for_a_not_worse_rule():
     inside = replace(_comparison("stage-0", "earlier-stage", passed=True, rule="not_worse"), other=0.81, margin=-0.01)
-    assert _record(_passing() + [inside]).verdict is True
+    assert _record([*_passing(), inside]).verdict is True
     outside = replace(inside, other=0.83, margin=-0.03)
     with pytest.raises(ValueError, match="comparison stage-0: passed does not match its margin"):
-        _record(_passing() + [outside])
+        _record([*_passing(), outside])
 
 
 def test_a_reference_comparisons_passed_is_also_re_derived():
     lying = replace(_comparison("ceiling", "reference", passed=False), other=0.3, margin=0.5)
     with pytest.raises(ValueError, match="comparison ceiling: passed does not match its margin"):
-        _record(_passing() + [lying])
+        _record([*_passing(), lying])
 
 
 def test_render_and_to_json_refuse_a_headline_that_differs_from_a_comparison():
@@ -492,7 +492,7 @@ def test_render_and_to_json_refuse_no_items():
 
 def test_record_rejects_a_margin_that_is_not_the_difference():
     wrong = replace(_comparison("direct", "baseline", passed=True), margin=0.25)
-    with pytest.raises(ValueError, match="comparison direct: margin 0.25 is not translator - other"):
+    with pytest.raises(ValueError, match=r"comparison direct: margin 0\.25 is not translator - other"):
         _record([wrong, _comparison("random", "control", passed=True)])
 
 
@@ -617,9 +617,9 @@ def test_a_not_worse_tie_is_a_pass():
         item_figure=0.0,
     )
     assert tie.margin == 0 and tie.passed is True
-    assert _record(_passing() + [tie]).verdict is True
+    assert _record([*_passing(), tie]).verdict is True
     with pytest.raises(ValueError, match="comparison stage-0: passed does not match its margin"):
-        _record(_passing() + [replace(tie, passed=False)])
+        _record([*_passing(), replace(tie, passed=False)])
 
 
 def test_a_beats_margin_equal_to_the_noise_is_not_a_pass():

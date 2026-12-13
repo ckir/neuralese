@@ -15,9 +15,9 @@ from neuralese.scoring.splits import split_of
 from neuralese.thoughts.questions import (
     DETECTOR_HOLDOUT_RELATIONS,
     Question,
+    _aliases,
     fact_names,
     load_questions,
-    _aliases,
     make_pairs,
     sample,
 )
@@ -274,7 +274,7 @@ def test_an_alias_entry_that_is_not_a_string_is_refused(sample_csv, tmp_path):
         return row
 
     path = rewrite(sample_csv, tmp_path / "number.csv", edit)
-    with pytest.raises(ValueError, match="uid 3.*neither a string nor a sequence"):
+    with pytest.raises(ValueError, match=r"uid 3.*neither a string nor a sequence"):
         load_questions(path)
 
 

@@ -13,8 +13,8 @@ from neuralese import cli, pins, stage0
 from neuralese.fetch import FetchError
 from neuralese.stage0 import PhaseLog, count, measure
 from neuralese.thoughts import filters
-from neuralese.thoughts.examples import build_prefixes
 from neuralese.thoughts.questions import load_questions, make_pairs, sample
+from tests.conftest import ANSWERS, FACTS, install_known, novel_questions
 
 PROMPTS = ["the cat sat on the mat", "a cat slept on the mat and then slept"]
 # uids 4 and 7 of the sample file fall in the test split; their prompts name these.
@@ -121,42 +121,6 @@ def test_phase_log_appends_to_an_existing_file(tmp_path):
 
 
 # --- count ------------------------------------------------------------------------------------
-
-
-# Single words the tiny tokenizer knows, one per question, so no two facts (and no two answers) share a
-# first token: the sample file's own names are all the unknown token there, and the pair filters
-# (same_fact_token, same_answer_token) would drop every pair.
-FACTS = {0: "France", 1: "Dune", 2: "slept", 3: "mat"}
-ANSWERS = {0: "cat", 1: "sat", 2: "then", 3: "and"}
-
-
-def novel_questions():
-    """The four questions of one category in the sample file, in one split so they can pair, with names the model can tell apart."""
-    questions = [
-        q for q in load_questions(Path(__file__).parent / "data" / "twohop_sample.csv") if q.uid in (0, 1, 2, 3)
-    ]
-    assert len(questions) == 4 and len({q.category for q in questions}) == 1
-    return [
-        dataclasses.replace(
-            q, split="train", fact=FACTS[q.uid], answer=ANSWERS[q.uid], answer_aliases=(ANSWERS[q.uid],)
-        )
-        for q in questions
-    ]
-
-
-def install_known(monkeypatch, lm, questions, known_uids):
-    """The model answers every prompt of a known question correctly and every other prompt with a token that is no name."""
-
-    def token(word):
-        return lm.tokenizer(word, add_special_tokens=False).input_ids[0]
-
-    wrong = token("a")
-    table = {}
-    for q in questions:
-        if q.uid in known_uids:
-            table[q.prompt] = table[q.step2_prompt] = token(q.answer)
-            table[q.step1_prompt] = token(q.fact)
-    monkeypatch.setattr(filters, "top_next_tokens", lambda model, prompts, **_: [table.get(p, wrong) for p in prompts])
 
 
 def spy_on_make_pairs(monkeypatch):
@@ -324,34 +288,6 @@ def test_measure_failure_before_load_still_names_the_pinned_model(monkeypatch, t
 
 
 # --- the commands -----------------------------------------------------------------------------
-
-
-@pytest.fixture
-def offline(monkeypatch, tiny_lm, sample_csv, tmp_path):
-    """Everything that touches the network replaced; the real filters and model code run on the tiny model."""
-    seen = types.SimpleNamespace(fetch=[], download=[], load=[], load_questions=[], prompts=[], captured=[])
-    monkeypatch.setattr(stage0, "fetch_pinned", lambda *args, **kw: seen.fetch.append(args) or sample_csv)
-    monkeypatch.setattr(stage0, "_download_model", lambda key: seen.download.append(key))
-    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="auto": seen.load.append((key, fmt)) or tiny_lm)
-
-    real_load = stage0.load_questions
-    monkeypatch.setattr(
-        stage0, "load_questions", lambda path, **kw: seen.load_questions.append(kw) or real_load(path, **kw)
-    )
-
-    real_top = stage0.top_next_tokens
-
-    def top(lm, prompts, **kw):
-        seen.prompts.extend(prompts)
-        return real_top(lm, prompts, **kw)
-
-    monkeypatch.setattr(stage0, "top_next_tokens", top)
-    monkeypatch.setattr(filters, "top_next_tokens", top)
-    real_capture = stage0.capture
-    monkeypatch.setattr(stage0, "capture", lambda lm, p: seen.captured.append(p) or real_capture(lm, p))
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("NEURALESE_CACHE", str(tmp_path / "cache"))
-    return seen
 
 
 def run(capsys, *argv) -> tuple[int, str, str]:
@@ -696,19 +632,6 @@ def token_of(lm, word):
     return lm.tokenizer(word, add_special_tokens=False).input_ids[0]
 
 
-@pytest.fixture
-def novel(offline, monkeypatch, tiny_lm):
-    """The offline commands on the four questions of `novel_questions`, all known to the model."""
-    questions = novel_questions()
-    monkeypatch.setattr(
-        stage0, "load_questions", lambda path, **kw: offline.load_questions.append(kw) or list(questions)
-    )
-    install_known(monkeypatch, tiny_lm, questions, {0, 1, 2, 3})
-    offline.questions = questions
-    offline.order = [q.uid for q in sample(questions, 4)]  # the order a shard is cut from
-    return offline
-
-
 def read(path) -> dict:
     return json.loads(Path(path).read_text())
 
@@ -872,7 +795,10 @@ def test_final_test_with_examples_takes_examples_only_from_non_test_questions(of
     )
     assert result["example_uids"] == {NOVEL: [1], SPOUSE: [5]}  # train questions, none of them a test one
     assert "survivors_by_split" not in result
-    assert [step[:2] for step in result["question_funnel"]][0] == ["no_examples", 0]  # both test questions got examples
+    assert next(step[:2] for step in result["question_funnel"]) == [
+        "no_examples",
+        0,
+    ]  # both test questions got examples
     # the model was given the examples before the test questions' prompts, and no test question inside an example
     line = "The author of the novel The Hitchhiker's Guide to the Galaxy was born in the city of Cambridge.\n"
     assert line + "The author of the novel Emma was born in the city of" in offline.prompts
@@ -1020,8 +946,8 @@ def test_filter_only_skips_pairing(novel, monkeypatch, tmp_path, capsys):
     assert [step[0] for step in result["question_funnel"]] == QUESTION_STEPS
     assert set(result) == OLD_COUNT_KEYS | NEW_COUNT_KEYS
     lines = lines_of(tmp_path / "f.json.phases.jsonl")
-    assert (
-        result["seconds"] == [rec["seconds"] for rec in lines if rec["event"] == "end" and rec["phase"] == "filter"][0]
+    assert result["seconds"] == next(
+        rec["seconds"] for rec in lines if rec["event"] == "end" and rec["phase"] == "filter"
     )
 
 
@@ -1090,7 +1016,7 @@ def test_examples_never_load_test_questions(offline, tmp_path, capsys):
     assert code == 0
     assert offline.load_questions and all(not kw.get("allow_test", False) for kw in offline.load_questions)
     # one example per category (uids 1 and 5): the two questions that are the examples have no entry, the others do
-    assert [step[:2] for step in read(out)["question_funnel"]][0] == ["no_examples", 2]
+    assert next(step[:2] for step in read(out)["question_funnel"]) == ["no_examples", 2]
     prefixed = [text for text in offline.prompts if "\n" in text]
     assert prefixed, "the filters should have been given texts with examples before them"
     assert not [text for text in offline.prompts if any(m in text for m in TEST_SPLIT_MARKERS)]
@@ -1539,7 +1465,7 @@ def test_measure_result_without_a_loaded_model_has_empty_gpu_values(monkeypatch,
 
 
 def question_ids_by_relation(questions):
-    """Relations and holdout flags chosen so that sorting and the holdout restriction show: 0 and 1 "zeta", 2 and 3 "alpha"; 0 and 2 holdout."""
+    'Relations and holdout flags chosen so that sorting and the holdout restriction show: 0 and 1 "zeta", 2 and 3 "alpha"; 0 and 2 holdout.'
     return [
         dataclasses.replace(q, relation="zeta" if q.uid < 2 else "alpha", detector_holdout=q.uid in (0, 2))
         for q in questions
@@ -1553,7 +1479,7 @@ def test_count_records_predictions_pairs_and_breakdowns(tiny_lm, monkeypatch, tm
     result = count(tiny_lm, questions, PhaseLog(tmp_path / "p.jsonl"))
     # every prompt that ran, under the uid as a string, as [token id, token text]
     assert sorted(result["predictions"]) == ["0", "1", "2", "3"]
-    for uid, q in enumerate(questions):
+    for uid, _q in enumerate(questions):
         assert result["predictions"][str(uid)] == {
             "two_step": [token_of(tiny_lm, ANSWERS[uid]), ANSWERS[uid]],
             "step1": [token_of(tiny_lm, FACTS[uid]), FACTS[uid]],
@@ -1856,7 +1782,7 @@ def test_pair_of_empty_samples_has_survival_rate_zero(novel, tmp_path, capsys):
 def test_measure_refuses_no_prompts_before_loading_anything(monkeypatch, tmp_path):
     loaded = []
     monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="auto": loaded.append(key))
-    with pytest.raises(ValueError, match="^measure needs at least one prompt$"):
+    with pytest.raises(ValueError, match=r"^measure needs at least one prompt$"):
         measure("pythia", "float32", [], PhaseLog(tmp_path / "p.jsonl"))
     assert loaded == [] and not (tmp_path / "p.jsonl").exists()  # nothing ran, nothing was logged
 

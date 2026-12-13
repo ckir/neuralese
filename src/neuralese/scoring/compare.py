@@ -70,7 +70,7 @@ def compare(
     """Compare translator scores `a` with another's `b`, item for item, under `rule`."""
     if rule not in _RULES:
         raise ValueError(f"rule must be one of {_RULES}, got {rule!r}")
-    diffs = _paired(a, b)
+    _paired(a, b)
     translator = float(torch.tensor(list(a), dtype=torch.float64).mean())
     other = float(torch.tensor(list(b), dtype=torch.float64).mean())
     margin = translator - other

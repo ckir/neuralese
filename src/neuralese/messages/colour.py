@@ -114,7 +114,7 @@ def conditions_of(colours: torch.Tensor, targets: torch.Tensor, *, settings: Set
     others = ciede2000(first_lab, second_lab) < below
     near = first.long() + second.long() + others.long()
     result: list[str | None] = []
-    for count, near_first, near_second in zip(near.tolist(), first.tolist(), second.tolist()):
+    for count, near_first, near_second in zip(near.tolist(), first.tolist(), second.tolist(), strict=True):
         if count == 3:
             result.append("close")
         elif count == 0:

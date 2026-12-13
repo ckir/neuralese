@@ -70,7 +70,10 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
     count.add_argument(
         "--examples",
         type=_positive_int,
-        help="put this many solved examples of the category before each prompt (one fixed set per category; with --final-test they come from the non-test questions)",
+        help=(
+            "put this many solved examples of the category before each prompt (one fixed set per category; "
+            "with --final-test they come from the non-test questions)"
+        ),
     )
     count.add_argument(
         "--shard",

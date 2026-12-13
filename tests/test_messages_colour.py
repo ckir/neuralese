@@ -92,9 +92,9 @@ def reference_lab(hue: float, saturation: float, lightness: float) -> list[float
         [0.2126729, 0.7151522, 0.0721750],
         [0.0193339, 0.1191920, 0.9503041],
     ]
-    xyz = [sum(m * c for m, c in zip(row, linear)) for row in matrix]
+    xyz = [sum(m * c for m, c in zip(row, linear, strict=True)) for row in matrix]
     f = []
-    for value, white in zip(xyz, (0.95047, 1.0, 1.08883)):
+    for value, white in zip(xyz, (0.95047, 1.0, 1.08883), strict=True):
         t = value / white
         f.append(t ** (1 / 3) if t > 216 / 24389 else (24389 / 27 * t + 16) / 116)
     return [116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2])]
@@ -103,7 +103,7 @@ def reference_lab(hue: float, saturation: float, lightness: float) -> list[float
 def test_to_lab_matches_colorsys_reference_on_a_sweep():
     # Sector boundaries (h = 60 k, both sides), the hue wrap, grey (s = 0) and both sides of l = 50.
     hues = [h for k in range(7) for h in (60 * k - 1, 60 * k, 60 * k + 1) if 0 <= h <= 359] + [359]
-    grid = [(h, s, l) for h in hues for s in (0, 1, 50, 99, 100) for l in (0, 25, 49, 50, 51, 75, 100)]
+    grid = [(h, s, lightness) for h in hues for s in (0, 1, 50, 99, 100) for lightness in (0, 25, 49, 50, 51, 75, 100)]
     generator = torch.Generator().manual_seed(7)
     random = torch.stack(
         [
@@ -114,7 +114,9 @@ def test_to_lab_matches_colorsys_reference_on_a_sweep():
         dim=-1,
     ).tolist()
     colours = grid + random
-    assert any(l > 50 and 0 < s for _, s, l in random) and any(l <= 50 and 0 < s for _, s, l in random)
+    assert any(lightness > 50 and 0 < s for _, s, lightness in random) and any(
+        lightness <= 50 and 0 < s for _, s, lightness in random
+    )
     actual = to_lab(torch.tensor(colours))
     expected = torch.tensor([reference_lab(*c) for c in colours], dtype=torch.float64)
     assert actual.dtype == torch.float64
@@ -168,7 +170,7 @@ def test_condition_of_agrees_with_corpus_labels():
     labels = conditions_of(
         torch.tensor([r.colours for r in rounds]), torch.tensor([r.target for r in rounds]), settings=settings
     )
-    agree = sum(label == r.condition for label, r in zip(labels, rounds))
+    agree = sum(label == r.condition for label, r in zip(labels, rounds, strict=True))
     assert agree / len(rounds) >= 0.995
     # the batched form and the single-triple form are the same function
     for index in range(0, len(rounds), 500):

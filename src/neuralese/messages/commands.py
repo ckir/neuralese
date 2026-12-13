@@ -271,7 +271,8 @@ def _train_agents(root: Path) -> int:
 
     success = {
         condition: [
-            [hit for hit, round_ in zip(hits, development) if round_.condition == condition] for hits in per_seed
+            [hit for hit, round_ in zip(hits, development, strict=True) if round_.condition == condition]
+            for hits in per_seed
         ]
         for condition in ("far", "split", "close")
     }

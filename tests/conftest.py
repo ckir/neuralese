@@ -1,5 +1,7 @@
 """Shared fixtures: tiny randomly initialised models, built offline from local configs."""
 
+import dataclasses
+import types
 from pathlib import Path
 
 import pytest
@@ -13,7 +15,17 @@ from transformers import (
     Qwen2ForCausalLM,
 )
 
+from neuralese import stage0
+from neuralese.messages.agents import train_agents
+from neuralese.messages.corpus import load_corpus, split_rounds
+from neuralese.messages.listener import train_listener
+from neuralese.messages.translate import calibrate
+from neuralese.thoughts import filters
 from neuralese.thoughts.model import CHECK_PROMPTS, LoadedModel
+from neuralese.thoughts.questions import load_questions, sample
+from tests.messages_corpus import tiny_settings, write_corpus
+
+SETTINGS = tiny_settings()
 
 UNKNOWN = "[UNK]"
 END_OF_TEXT = "<|endoftext|>"
@@ -132,3 +144,111 @@ def single_threaded_torch():
     torch.set_num_threads(1)
     yield
     torch.set_num_threads(previous)
+
+
+# --- shared by more than one test module ---------------------------------------------------------
+
+
+# Single words the tiny tokenizer knows, one per question, so no two facts (and no two answers) share a
+# first token: the sample file's own names are all the unknown token there, and the pair filters
+# (same_fact_token, same_answer_token) would drop every pair.
+FACTS = {0: "France", 1: "Dune", 2: "slept", 3: "mat"}
+ANSWERS = {0: "cat", 1: "sat", 2: "then", 3: "and"}
+
+
+def novel_questions():
+    """The four questions of one category in the sample file, in one split so they can pair, with names the model can tell apart."""
+    questions = [
+        q for q in load_questions(Path(__file__).parent / "data" / "twohop_sample.csv") if q.uid in (0, 1, 2, 3)
+    ]
+    assert len(questions) == 4 and len({q.category for q in questions}) == 1
+    return [
+        dataclasses.replace(
+            q, split="train", fact=FACTS[q.uid], answer=ANSWERS[q.uid], answer_aliases=(ANSWERS[q.uid],)
+        )
+        for q in questions
+    ]
+
+
+def install_known(monkeypatch, lm, questions, known_uids):
+    """The model answers every prompt of a known question correctly and every other prompt with a token that is no name."""
+
+    def token(word):
+        return lm.tokenizer(word, add_special_tokens=False).input_ids[0]
+
+    wrong = token("a")
+    table = {}
+    for q in questions:
+        if q.uid in known_uids:
+            table[q.prompt] = table[q.step2_prompt] = token(q.answer)
+            table[q.step1_prompt] = token(q.fact)
+    monkeypatch.setattr(filters, "top_next_tokens", lambda model, prompts, **_: [table.get(p, wrong) for p in prompts])
+
+
+@pytest.fixture
+def offline(monkeypatch, tiny_lm, sample_csv, tmp_path):
+    """Everything that touches the network replaced; the real filters and model code run on the tiny model."""
+    seen = types.SimpleNamespace(fetch=[], download=[], load=[], load_questions=[], prompts=[], captured=[])
+    monkeypatch.setattr(stage0, "fetch_pinned", lambda *args, **kw: seen.fetch.append(args) or sample_csv)
+    monkeypatch.setattr(stage0, "_download_model", lambda key: seen.download.append(key))
+    monkeypatch.setattr(stage0, "load_model", lambda key, fmt, device="auto": seen.load.append((key, fmt)) or tiny_lm)
+
+    real_load = stage0.load_questions
+    monkeypatch.setattr(
+        stage0, "load_questions", lambda path, **kw: seen.load_questions.append(kw) or real_load(path, **kw)
+    )
+
+    real_top = stage0.top_next_tokens
+
+    def top(lm, prompts, **kw):
+        seen.prompts.extend(prompts)
+        return real_top(lm, prompts, **kw)
+
+    monkeypatch.setattr(stage0, "top_next_tokens", top)
+    monkeypatch.setattr(filters, "top_next_tokens", top)
+    real_capture = stage0.capture
+    monkeypatch.setattr(stage0, "capture", lambda lm, p: seen.captured.append(p) or real_capture(lm, p))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NEURALESE_CACHE", str(tmp_path / "cache"))
+    return seen
+
+
+@pytest.fixture
+def novel(offline, monkeypatch, tiny_lm):
+    """The offline commands on the four questions of `novel_questions`, all known to the model."""
+    questions = novel_questions()
+    monkeypatch.setattr(
+        stage0, "load_questions", lambda path, **kw: offline.load_questions.append(kw) or list(questions)
+    )
+    install_known(monkeypatch, tiny_lm, questions, {0, 1, 2, 3})
+    offline.questions = questions
+    offline.order = [q.uid for q in sample(questions, 4)]  # the order a shard is cut from
+    return offline
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    """Listeners (translator's: half A seed 10; scoring: half B seed 20), three agent seeds and a calibration, made once."""
+    path = write_corpus(tmp_path_factory.mktemp("score") / "corpus.csv", games_per_part=4)
+    corpus = load_corpus(path)
+    training = split_rounds(corpus, "train")
+    half_a = split_rounds(corpus, "train", half="A")
+    half_b = split_rounds(corpus, "train", half="B")
+    development = split_rounds(corpus, "development")
+    translators, translator_vocabulary = train_listener(half_a, seed=10, settings=SETTINGS)
+    scoring, scoring_vocabulary = train_listener(half_b, seed=20, settings=SETTINGS)
+    agents = {seed: train_agents(training, seed=seed, settings=SETTINGS) for seed in (0, 1, 2)}
+    translator = calibrate(development, agents, translators, translator_vocabulary, half_a, training, settings=SETTINGS)
+    return {
+        "path": path,
+        "corpus": corpus,
+        "training": training,
+        "development": development,
+        "test": split_rounds(corpus, "test"),
+        "agents": agents,
+        "translator_listener": translators,
+        "translator_vocabulary": translator_vocabulary,
+        "scoring_listener": scoring,
+        "scoring_vocabulary": scoring_vocabulary,
+        "translator": translator,
+    }

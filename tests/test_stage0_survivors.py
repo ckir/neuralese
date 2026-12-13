@@ -13,18 +13,17 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 import torch
 
 from neuralese import pins, stage0
 from neuralese.stage0 import PhaseLog, count, measure
-from tests.test_stage0 import (  # noqa: F401  (offline and novel are shared fixtures)
+from tests.conftest import novel_questions
+from tests.test_stage0 import (
     PROMPTS,
     kept_file,
-    novel,
-    novel_questions,
-    offline,
     pair_argv,
     read,
     run,
@@ -94,7 +93,7 @@ def test_count_of_no_questions_has_survival_rate_zero(tiny_lm, tmp_path):
 class FixedSecondsLog(PhaseLog):
     """A phase log whose phases took exactly the seconds given."""
 
-    TOOK = {"filter": 0.12345, "pair": 0.00004}
+    TOOK: ClassVar[dict[str, float]] = {"filter": 0.12345, "pair": 0.00004}
 
     def seconds(self, name):
         return self.TOOK[name]

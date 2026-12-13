@@ -263,7 +263,7 @@ def score_split(
             for kind in KINDS:
                 english[kind][seed] = [
                     None if no else inventory[index]
-                    for no, index in zip(declined[kind][row].tolist(), chosen[seed][kind].tolist())
+                    for no, index in zip(declined[kind][row].tolist(), chosen[seed][kind].tolist(), strict=True)
                 ]
             english["random"][seed] = random_english
             english["human"][seed] = human_english

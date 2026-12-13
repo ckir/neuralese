@@ -69,7 +69,7 @@ def test_out_of_range_and_both_given_raise(tiny_lm):
 
 
 def test_phrase_end_is_not_shifted_by_a_dotted_capital_i(tiny_lm):
-    prompt = "İstiklâl Marşı. The spouse of Barack Obama was born in"
+    prompt = "İstiklâl Marş\u0131. The spouse of Barack Obama was born in"
     i = phrase_end(tiny_lm, prompt, "The spouse of Barack Obama")
     c = capture(tiny_lm, prompt)
     assert c.offsets[i][1] == prompt.index("Obama") + len("Obama")

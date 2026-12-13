@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 import torch
@@ -18,7 +19,7 @@ class Reader:
     hue, "sat" the one with the highest saturation."""
 
     vocabulary = Vocabulary(("hue", "sat"))
-    seen_modes: list[bool] = []
+    seen_modes: ClassVar[list[bool]] = []
 
     def encode_text(self, descriptions):
         self.seen_modes.append(torch.is_inference_mode_enabled())
@@ -126,7 +127,7 @@ def test_speaker_messages_use_the_keyed_order_of_each_round():
     got = speaker_messages(speaker, rounds)
     assert got.shape == (3, SETTINGS.message_width)
     assert not got.requires_grad
-    for row, round_ in zip(got, rounds):
+    for row, round_ in zip(got, rounds, strict=True):
         heard = shuffled(Context(round_.colours, round_.target), f"speaker:{round_.game}:{round_.number}")
         with torch.no_grad():
             expected = speaker(torch.tensor([heard.colours]), torch.tensor([heard.target]))[0]
@@ -136,7 +137,7 @@ def test_speaker_messages_use_the_keyed_order_of_each_round():
 class OrderSpeaker:
     """A speaker whose message is its colours in the order it is shown, then the target index: order-sensitive."""
 
-    head = [None, SimpleNamespace(out_features=10)]
+    head: ClassVar[list] = [None, SimpleNamespace(out_features=10)]
 
     def __call__(self, colours, target):
         return torch.cat([colours.reshape(len(colours), 9).float(), target[:, None].float()], dim=1)
@@ -149,12 +150,13 @@ def test_speaker_messages_show_the_speaker_the_keyed_order_of_each_round_exactly
         Round("g2", 7, "close", ((10, 80, 50), (20, 80, 50), (30, 80, 50)), 0, 0, True, "x"),
     ]
     got = speaker_messages(OrderSpeaker(), rounds)
-    for row, round_ in zip(got, rounds):
+    for row, round_ in zip(got, rounds, strict=True):
         heard = shuffled(Context(round_.colours, round_.target), f"speaker:{round_.game}:{round_.number}")
         assert row[:9].tolist() == [float(v) for colour in heard.colours for v in colour]
         assert row[9].item() == heard.target
     assert any(
-        row[:9].tolist() != [float(v) for colour in r.colours for v in colour] for row, r in zip(got, rounds)
+        row[:9].tolist() != [float(v) for colour in r.colours for v in colour]
+        for row, r in zip(got, rounds, strict=True)
     )  # not the corpus order
 
 

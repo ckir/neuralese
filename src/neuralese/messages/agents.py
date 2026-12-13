@@ -123,7 +123,7 @@ def agent_success(speaker: Speaker, listener: AgentListener, rounds: list[Round]
             read = [shuffled(Context(r.colours, r.target), f"listener:{r.game}:{r.number}") for r in chunk]
             messages = speaker(torch.tensor([c.colours for c in heard]), torch.tensor([c.target for c in heard]))
             picks = listener(messages, torch.tensor([c.colours for c in read])).argmax(dim=-1)
-            success.extend(float(pick == c.target) for pick, c in zip(picks.tolist(), read))
+            success.extend(float(pick == c.target) for pick, c in zip(picks.tolist(), read, strict=True))
     return success
 
 

@@ -191,7 +191,7 @@ def diagnose(
             indices = chosen[seed]["real"].tolist()
             english["translator_no_decline"][seed] = [inventory[i] for i in indices]
             english["translator"][seed] = [
-                None if no else inventory[i] for no, i in zip(declined_real[seed].tolist(), indices)
+                None if no else inventory[i] for no, i in zip(declined_real[seed].tolist(), indices, strict=True)
             ]
             english["translator_matched_by_scoring_listener"][seed] = [
                 inventory[i] for i in matched["scoring"][1][seed]["real"].tolist()
@@ -319,7 +319,10 @@ def _cell(value: object) -> str:
 def _table(title: str, header: list[str], rows: list[list[object]]) -> list[str]:
     text = [[_cell(value) for value in row] for row in rows]
     widths = [max(len(h), *(len(row[i]) for row in text)) for i, h in enumerate(header)]
-    line = lambda cells: "  ".join(c.ljust(widths[i]) if i == 0 else c.rjust(widths[i]) for i, c in enumerate(cells))
+
+    def line(cells):
+        return "  ".join(c.ljust(widths[i]) if i == 0 else c.rjust(widths[i]) for i, c in enumerate(cells))
+
     return ["", f"{title} ({LABEL})", line(header), *(line(row) for row in text)]
 
 

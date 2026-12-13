@@ -229,7 +229,7 @@ def _share(mask: torch.Tensor) -> float:
 def _mean_scores(
     scored: list[dict[str, torch.Tensor]], rows_of: dict[str, torch.Tensor]
 ) -> dict[str, dict[str, float]]:
-    """{condition: {measure: score}}: the mean over a condition's rounds and over the seeds (`scored` has one item_scores result per seed)."""
+    "{condition: {measure: score}}: the mean over a condition's rounds and over the seeds (`scored` has one item_scores result per seed)."
     return {
         condition: {measure: float(torch.cat([part[measure][rows] for part in scored]).mean()) for measure in MEASURES}
         for condition, rows in rows_of.items()
@@ -342,7 +342,7 @@ def calibrate(
                 refused = (best[t][seed]["real"].to(torch.float64) > round_cutoff).tolist()
                 english = [
                     None if no else inventories[t][index]
-                    for no, index in zip(refused, chosen[t][seed]["real"].tolist())
+                    for no, index in zip(refused, chosen[t][seed]["real"].tolist(), strict=True)
                 ]
                 found.append(item_scores(english, picks[seed], transfer_contexts, listener, vocabulary))
             scores = _mean_scores(found, rows_of)

@@ -29,8 +29,10 @@ _REQUIRED = (
 )
 _COLOUR_RANGE = {"H": 359, "S": 100, "L": 100}
 # The columns that hold the same value on every row of a round.
-_ROUND_COLUMNS = ("condition", "outcome") + tuple(
-    f"{slot}{part}" for slot in _SLOTS for part in ("Status", "ColH", "ColS", "ColL")
+_ROUND_COLUMNS = (
+    "condition",
+    "outcome",
+    *(f"{slot}{part}" for slot in _SLOTS for part in ("Status", "ColH", "ColS", "ColL")),
 )
 
 

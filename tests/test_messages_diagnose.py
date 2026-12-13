@@ -15,7 +15,8 @@ from neuralese.messages.items import speaker_messages
 from neuralese.messages.listener import save_listener
 from neuralese.messages.score import RECORD_CONDITIONS
 from neuralese.messages.translate import MEASURES, condition_rows, match_chunks, save_translator, seed_vectors
-from tests.test_messages_score import SETTINGS, by_what, run, world  # noqa: F401  (world is the shared fixture)
+from tests.conftest import SETTINGS
+from tests.test_messages_score import by_what, run
 
 SCRIPT = Path(__file__).resolve().parent.parent / "docs" / "measurements" / "stage2" / "diagnose.py"
 FIRST_LINE = "stage 2 development diagnostics (diagnostic, not deciding; the verdict is in dev-score.json)"
@@ -88,7 +89,7 @@ def test_no_decline_never_declines_and_equals_the_translator_where_accepted(worl
     declines = 0
     for seed in world["agents"]:
         assert None not in english["translator_no_decline"][seed]
-        for kept, real in zip(english["translator_no_decline"][seed], english["translator"][seed]):
+        for kept, real in zip(english["translator_no_decline"][seed], english["translator"][seed], strict=True):
             if real is None:
                 declines += 1
             else:

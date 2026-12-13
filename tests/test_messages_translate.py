@@ -7,8 +7,7 @@ import pytest
 import torch
 
 from neuralese.messages import translate
-from neuralese.messages.agents import AgentListener, Speaker
-from neuralese.messages.agents import agent_beliefs, train_agents
+from neuralese.messages.agents import AgentListener, Speaker, agent_beliefs, train_agents
 from neuralese.messages.contexts import Context, key_generator, round_contexts
 from neuralese.messages.corpus import Round, build_inventory, load_corpus, split_rounds
 from neuralese.messages.items import agent_picks, item_scores, speaker_messages
@@ -31,7 +30,7 @@ CONDITIONS = ("far", "split", "close")
 
 
 def kl(agent, human):
-    return sum(a * (math.log(a) - math.log(h)) for a, h in zip(agent, human))
+    return sum(a * (math.log(a) - math.log(h)) for a, h in zip(agent, human, strict=True))
 
 
 def test_divergence_is_kl_agent_to_human():
@@ -250,7 +249,7 @@ def row(threshold, declined, split, close):
     """A table row: `declined` is the declined share in far, split and close; `split` and `close` are (agree, target)."""
     return {
         "threshold": threshold,
-        "declined": dict(zip(CONDITIONS, declined)),
+        "declined": dict(zip(CONDITIONS, declined, strict=True)),
         "scores": {
             "split": {"agree": split[0], "target": split[1]},
             "close": {"agree": close[0], "target": close[1]},
