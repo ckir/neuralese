@@ -1,0 +1,1 @@
+text printed: 8 pairs; not already in seen-out.txt: 2 [[217564, 217371], [466260, 466291]]

@@ -42,8 +42,9 @@ torch = { index = "pytorch-cpu" }
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-# Recorded stage 0 measurement scripts are kept exactly as they were run; Markdown code blocks are records too.
-extend-exclude = ["docs/measurements/stage0/probes", "*.md"]
+# Recorded measurement scripts (stage 0 probes, the stage 3 pilot) are kept exactly as they were run; Markdown code
+# blocks are records too.
+extend-exclude = ["docs/measurements/stage0/probes", "docs/measurements/stage3-pilot", "*.md"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "E501", "F", "I", "B", "UP", "RUF", "PGH003", "PGH004", "ISC", "PIE"]

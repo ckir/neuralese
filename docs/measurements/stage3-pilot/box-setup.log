@@ -1,0 +1,20 @@
+Cloning into 'neuralese'...
+307b593 Merge pull request #7 from ckir/docs/todo-open-items
+Downloading cpython-3.14.10-linux-x86_64-gnu (download) (35.2MiB)
+ Downloaded cpython-3.14.10-linux-x86_64-gnu (download)
+Installed Python 3.14.10 in 1.23s
+ + cpython-3.14.10-linux-x86_64-gnu (python3.14)
+warning: `/.uv/python_bin` is not on your PATH. To use installed Python executables, run `export PATH="/.uv/python_bin:$PATH"` or `uv python update-shell`.
+3.14.10 2.15.0+cu132 5.27.0 True 2 NVIDIA RTX PRO 4000 Blackwell
+..                                                                       [100%]
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED tests/test_controls.py::test_unrelated_with_a_cuda_generator
+PASSED tests/test_controls.py::test_a_cuda_generator_with_vectors_on_the_cpu_gives_a_cpu_result
+2 passed, 16 deselected in 0.70s
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Loading weights:   0%|          | 0/338 [00:00<?, ?it/s]Loading weights:  19%|█▉        | 65/338 [00:00<00:00, 597.20it/s]Loading weights:  43%|████▎     | 147/338 [00:00<00:00, 717.86it/s]Loading weights:  68%|██████▊   | 230/338 [00:00<00:00, 754.48it/s]Loading weights:  91%|█████████ | 306/338 [00:00<00:00, 753.40it/s]Loading weights: 100%|██████████| 338/338 [00:00<00:00, 780.79it/s]
+failed: batched prediction differs from single-prompt prediction
+SETUP-FAIL line 19
+
+[exited with code 0]
