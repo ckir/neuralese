@@ -271,8 +271,9 @@ target; the listener must pick it.
 
 ### Stage 3: thoughts, fixed sentences
 
-**Status (owner ruling 2026-12-14): closed, negative.** A training-only pilot on Qwen2.5-1.5B found no layer,
-word readout and swap method that passes (`docs/measurements/2026-12-stage3.md`); the section below is the design as
+**Status (owner ruling 2026-12-14): closed, negative.** A training-only pilot on Qwen2.5-1.5B found no passing
+combination of the two untrained word readouts (raw, category-centred), layer and swap method; the fitted correction
+and the detectors were not tested (`docs/measurements/2026-12-stage3.md`); the section below is the design as
 approved and was not built. See "Owner rulings after stage 0".
 
 - **Unit.** One vector: the model's running internal state at one layer and one token position.
