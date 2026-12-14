@@ -220,7 +220,21 @@ def test_cli_parsing_never_imports_torch():
 import contextlib, io, sys
 from neuralese import cli
 parser, _ = cli._build_parser()
-parser.parse_args(["stage0", "check"])
+model = ["--model", "pythia", "--format", "float32"]
+# every option with a converter, with good values and with bad ones (the converter raises, argparse exits)
+for argv in (
+    ["stage0", "check"],
+    ["stage0", "measure", *model, "--prompts", "8", "--out", "m.json"],
+    ["stage0", "count", *model, "--out", "c.json", "--sample", "9", "--examples", "3", "--shard", "2/5"],
+    ["stage0", "pair", *model, "--out", "p.json", "a.json", "b.json"],
+    ["messages", "translate", "--seed", "1"],
+    ["stage0", "count", *model, "--out", "c.json", "--sample", "0"],
+    ["stage0", "count", *model, "--out", "c.json", "--examples", "x"],
+    ["stage0", "count", *model, "--out", "c.json", "--sample", "9", "--shard", "5/2"],
+    ["stage0", "count", *model, "--out", "c.json", "--sample", "9", "--shard", "half"],
+):
+    with contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
+        parser.parse_args(argv)
 for argv in ([], ["stage0"], ["messages"]):
     with contextlib.redirect_stdout(io.StringIO()):
         cli.main(argv)

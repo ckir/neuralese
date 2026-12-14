@@ -1253,7 +1253,9 @@ def test_pair_refuses_inputs_counted_with_another_model_or_format(novel, tmp_pat
     out = tmp_path / "p.json"
     code, printed, err = run(capsys, *pair_argv(out, *files))
     assert code == 1 and printed == "" and not out.exists()
-    assert "failed in phase load" in err and f"counted with {field} {other}" in err
+    loaded = {"model": "tiny", "revision": "none", "number_format": "float32"}[field]  # what tiny_lm is labelled
+    assert "failed in phase load" in err and f"load {field} {loaded}, but" in err
+    assert f"counted with {field} {other}" in err
     assert phases_of(tmp_path / "p.json.phases.jsonl") == ["download", "load"]
 
 
@@ -1827,6 +1829,20 @@ def test_count_final_test_prints_the_result_it_cannot_write_even_when_stderr_is_
         capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out)
     )
     assert code == 1 and json.loads(printed)["survivors"] >= 0 and not out.exists()
+
+
+def test_emit_exclusive_removes_the_temporary_file_when_the_fsync_fails(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "r.json"
+
+    def failing(descriptor):
+        raise OSError(errno.ENOSPC, "no space left")
+
+    monkeypatch.setattr(stage0.os, "fsync", failing)
+    with pytest.raises(OSError, match="no space left") as raised:
+        stage0._emit({"a": 1}, out, exclusive=True)
+    # nothing complete was written, so nothing is kept: no ResultKeptError, no out, no temporary file
+    assert not isinstance(raised.value, stage0.ResultKeptError)
+    assert not out.exists() and not list(tmp_path.glob("*.part")) and capsys.readouterr().out == ""
 
 
 def test_emit_exclusive_flushes_the_result_to_disk_before_linking(tmp_path, monkeypatch):
