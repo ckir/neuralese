@@ -65,3 +65,16 @@ uv run neuralese messages translate --seed 1 --json \
 
 - A good score means the translator is right about what the tests cover. It does not mean it reads everything the model is thinking.
 - The messages half translates agents trained here on a colour game, not production AI systems.
+
+## Releases
+
+Versioned wheels, source distributions, and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/ckir/neuralese/releases).
+
+To install a released wheel with CPU `torch`:
+
+```
+sha256sum -c SHA256SUMS.txt --ignore-missing
+uv pip install --extra-index-url https://download.pytorch.org/whl/cpu neuralese-X.Y.Z-py3-none-any.whl
+```
+
+To cut a release, bump `version` in `pyproject.toml`, commit, and push a matching `vX.Y.Z` tag. `.github/workflows/release.yml` verifies tag-to-version parity, runs `.github/workflows/ci.yml`, builds and smoke-tests the wheel, and publishes the release (tags containing `-` are marked as pre-releases).
