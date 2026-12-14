@@ -39,11 +39,13 @@ just verify-gates               # proves each gate blocks a planted violation, i
   `.claude/recommended-tools.json`.
 - Use `--locked` everywhere. A `pyproject.toml` change needs a deliberate `uv lock`; never let a command rewrite
   `uv.lock` silently.
-- The pre-commit hook (`lefthook.yml`) runs ruff, the lock check and gitleaks inside a snapshot of the staged index
-  (`scripts/in-snapshot.sh`), using the tools in `.venv`; it never syncs. Types and tests are not in the hook.
+- The pre-commit hook (`lefthook.yml`) runs ruff and the lock check inside a snapshot of the staged index
+  (`scripts/in-snapshot.sh`, ruff from `.venv`, uv from `PATH`; it never syncs), and gitleaks (on `PATH`) on the staged
+  changes directly. Types and tests are not in the hook.
 - CI: `ci.yml` (gates + tests on Python 3.12 and 3.14, Linux) is the required check. `platforms.yml` runs
   `scripts/platform-proof.sh` (hook + `just check`) on Windows (Git Bash) and macOS; code must stay portable to both.
-- Two CUDA-only tests in `tests/test_controls.py` skip everywhere (no CI runner has a GPU).
+- Two CUDA-only tests in `tests/test_controls.py` skip without a CUDA device, so they skip in CI; they passed on the
+  rented GPU boxes (`docs/measurements/stage3-pilot/box-setup.log`).
 
 ## Architecture
 
