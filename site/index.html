@@ -12,11 +12,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>Neuralese — Vectors in. Scored English out.</title>
-<meta name="description" content="A translator for AI neuralese where every translation is scored against independent ground truth, trivial baselines, and meaningless-vector controls.">
+<title>Neuralese (deprecated) — Vectors in. Scored English out.</title>
+<meta name="description" content="Deprecated: superseded by neuralese-ng. A translator for AI neuralese where every translation is scored against independent ground truth, trivial baselines, and meaningless-vector controls.">
 <link rel="canonical" href="https://ckir.github.io/neuralese/">
-<meta property="og:title" content="Neuralese — Vectors in. Scored English out.">
-<meta property="og:description" content="Translate AI vectors into English and score every translation beside baselines and meaningless-vector controls.">
+<meta property="og:title" content="Neuralese (deprecated) — Vectors in. Scored English out.">
+<meta property="og:description" content="Deprecated: superseded by neuralese-ng. Translate AI vectors into English and score every translation beside baselines and meaningless-vector controls.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://ckir.github.io/neuralese/">
 <meta property="og:image" content="https://ckir.github.io/neuralese/assets/og.jpg">
@@ -25,6 +25,7 @@
 <script src="./script.js" defer></script>
 </head>
 <body>
+<p class="deprecated" role="note"><strong>Deprecated (2026-12-15):</strong> this project is superseded by <a href="https://github.com/ckir/neuralese-ng">neuralese-ng</a> and is no longer maintained. This page, the code and the v0.1.0 release are kept as the record of a closed proof of concept. neuralese-ng is a separate, work-in-progress project with a different design, not a drop-in replacement.</p>
 <nav class="site-nav" aria-label="Main Navigation">
   <div class="nav-wrap">
     <a class="nav-brand" href="./">
@@ -38,7 +39,7 @@
       <li><a href="#install">Quickstart</a></li>
       <li><a href="#limits">Limits</a></li>
     </ul>
-    <a class="cta nav-cta" href="#install">Install v0.1.0</a>
+    <a class="cta nav-cta" href="https://github.com/ckir/neuralese-ng">Go to neuralese-ng</a>
   </div>
 </nav>
 
@@ -57,7 +58,8 @@
     </ol>
     <p class="legend">Orange marks training and translation (tuned on development rounds with the half-A listener only). Cyan marks independent evaluation (the untouched half-B scoring listener, baselines, controls, and the once-only test split).</p>
     <div class="hero-actions">
-      <a class="cta" href="#install">Quickstart &amp; CLI</a>
+      <a class="cta" href="https://github.com/ckir/neuralese-ng">Successor: neuralese-ng</a>
+      <a class="cta-secondary" href="#install">Quickstart &amp; CLI</a>
       <a class="cta-secondary" href="#results">Recorded Results</a>
       <a class="cta-secondary" href="https://github.com/ckir/neuralese">GitHub Repository</a>
     </div>
@@ -252,6 +254,7 @@
 
   <section id="install">
     <h2>Quickstart &amp; CLI</h2>
+    <p>Kept for the record: this project is deprecated and no longer maintained; new work happens in <a href="https://github.com/ckir/neuralese-ng">neuralese-ng</a>.</p>
     <p>Everything in the messages pipeline runs on CPU. Install from source with <a href="https://docs.astral.sh/uv/">uv</a> (locked dependencies, Python 3.12+):</p>
     <ul class="commands">
       <li><code data-cmd>uv sync</code> <button type="button" data-copy="uv sync" aria-label="Copy command: sync project dependencies">Copy</button></li>
@@ -298,7 +301,7 @@
         <a href="#install">Quickstart</a> |
         <a href="https://github.com/ckir/neuralese">Repository</a> |
         <a href="https://github.com/ckir/neuralese/releases">Releases</a> |
-        <a href="https://github.com/ckir/neuralese/issues">Issues</a>
+        <a href="https://github.com/ckir/neuralese-ng">Successor: neuralese-ng</a>
       </nav>
       <p class="fine">Pinned datasets and model weights are not committed to this repository; they are fetched on first use into <code>$NEURALESE_CACHE</code> with SHA-256 verification.</p>
     </div>

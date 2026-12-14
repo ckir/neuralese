@@ -1,5 +1,12 @@
 # Neuralese
 
+> [!WARNING]
+> **Deprecated (2026-12-15).** This repository is superseded by
+> [neuralese-ng](https://github.com/ckir/neuralese-ng) and is no longer maintained. It is kept as the
+> record of a closed proof of concept: the code, the v0.1.0 release and the recorded results below stay as they
+> were. neuralese-ng is a separate, work-in-progress project with a different design, not a drop-in replacement
+> for this CLI.
+
 Neuralese is the name for the numbers AI models use to talk to each other or to think: vectors that people
 cannot read. This project is a translator for them, with a score for every translation. It scores each
 translation against ground truth that does not come from the translator, and shows that score beside the

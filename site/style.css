@@ -416,3 +416,13 @@ footer {
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+.deprecated {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  text-align: center;
+  color: var(--text);
+  background: #5a1a05;
+  border-bottom: 2px solid var(--vector);
+}
+.deprecated a { color: var(--vector-soft); }
