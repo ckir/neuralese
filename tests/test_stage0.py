@@ -1,5 +1,7 @@
+import builtins
 import ctypes
 import dataclasses
+import errno
 import hashlib
 import json
 import mmap
@@ -1239,6 +1241,24 @@ def test_pair_refuses_mismatched_inputs(offline, tmp_path, capsys, field):
     assert not out.exists() and offline.fetch == [] and offline.load == []
 
 
+@pytest.mark.parametrize(
+    ("field", "other"), [("model", "other-model"), ("revision", "other-revision"), ("number_format", "bfloat16")]
+)
+def test_pair_refuses_inputs_counted_with_another_model_or_format(novel, tmp_path, capsys, field, other):
+    # the inputs agree with each other, but not with the model --model and --format load (the tiny model here)
+    files = [
+        kept_file(tmp_path / "a.json", kept_uids=[0], shard="0/2", **{field: other}),
+        kept_file(tmp_path / "b.json", kept_uids=[1], shard="1/2", **{field: other}),
+    ]
+    out = tmp_path / "p.json"
+    code, printed, err = run(capsys, *pair_argv(out, *files))
+    assert code == 1 and printed == "" and not out.exists()
+    loaded = {"model": "tiny", "revision": "none", "number_format": "float32"}[field]  # what tiny_lm is labelled
+    assert "failed in phase load" in err and f"load {field} {loaded}, but" in err
+    assert f"counted with {field} {other}" in err
+    assert phases_of(tmp_path / "p.json.phases.jsonl") == ["download", "load"]
+
+
 def test_pair_refuses_a_repeated_shard(offline, tmp_path, capsys):
     out = tmp_path / "p.json"
     twice = [kept_file(tmp_path / "a.json", shard="0/2"), kept_file(tmp_path / "b.json", shard="0/2", kept_uids=[3])]
@@ -1694,6 +1714,168 @@ def test_emit_leaves_the_old_file_when_the_replace_fails(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         stage0._emit({"a": 1}, out)
     assert out.read_text() == "old" and not list(tmp_path.glob("*.part"))
+
+
+def test_emit_exclusive_keeps_the_result_when_the_link_fails(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "r.json"
+
+    def failing(*args, **kwargs):
+        raise PermissionError(errno.EPERM, "hard links not supported")
+
+    monkeypatch.setattr(stage0.os, "link", failing)
+    with pytest.raises(stage0.ResultKeptError) as raised:
+        stage0._emit({"a": 1}, out, exclusive=True)
+    assert not out.exists() and capsys.readouterr().out == ""
+    (kept,) = tmp_path.glob(out.name + ".*.part")
+    assert raised.value.filename == str(kept) and raised.value.errno == errno.EPERM
+    assert json.loads(kept.read_text()) == {"a": 1}
+
+
+@pytest.mark.parametrize("failing_call", ["link", "mkstemp"])
+def test_count_final_test_prints_the_result_it_cannot_write(offline, tmp_path, capsys, monkeypatch, failing_call):
+    out = tmp_path / "final.json"
+
+    def failing(*args, **kwargs):
+        raise OSError(errno.EIO, "write failed")
+
+    if failing_call == "link":
+        monkeypatch.setattr(stage0.os, "link", failing)
+    else:
+        monkeypatch.setattr(stage0.tempfile, "mkstemp", failing)
+    argv = ("count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out))
+    code, printed, err = run(capsys, *argv)
+    assert code == 1 and not out.exists()
+    assert (tmp_path / "cache" / "final-test-pythia.started").exists()  # the marker is spent
+    result = json.loads(printed)
+    assert result["survivors"] >= 0 and "survivors_by_split" not in result
+    assert f"could not be written to {out}" in err and "printed below" in err
+    kept = list(tmp_path.glob(out.name + ".*.part"))
+    if failing_call == "link":
+        assert len(kept) == 1 and json.loads(kept[0].read_text()) == result and str(kept[0]) in err
+    else:
+        assert kept == [] and "kept in" not in err
+
+
+def test_emit_exclusive_succeeds_when_only_the_cleanup_fails(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "r.json"
+    real_unlink = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name.endswith(".part"):
+            raise PermissionError(errno.EACCES, "locked by a scanner")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    stage0._emit({"a": 1}, out, exclusive=True)  # out holds the result: a stray temporary file is no failure
+    assert json.loads(out.read_text()) == {"a": 1} and json.loads(capsys.readouterr().out) == {"a": 1}
+
+
+def _stdout_breaks_on_json(monkeypatch):
+    """Make printing a JSON document to stdout raise BrokenPipeError, as a closed pipe does."""
+    real_print = builtins.print
+
+    def print_(*args, **kwargs):
+        if kwargs.get("file") is None and args and str(args[0]).startswith("{"):
+            raise BrokenPipeError(errno.EPIPE, "broken pipe")
+        return real_print(*args, **kwargs)
+
+    monkeypatch.setattr(builtins, "print", print_)
+
+
+def test_count_final_test_with_a_broken_stdout_after_the_write_is_not_a_failed_write(
+    offline, tmp_path, capsys, monkeypatch
+):
+    out = tmp_path / "final.json"
+    _stdout_breaks_on_json(monkeypatch)
+    with pytest.raises(BrokenPipeError) as raised:
+        run(capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out))
+    assert raised.value.__context__ is None  # raised by the one print, not inside a write-failure handler
+    assert "could not be written" not in capsys.readouterr().err
+    assert json.loads(out.read_text())["survivors"] >= 0 and not list(tmp_path.glob("*.part"))
+
+
+def test_count_final_test_names_the_kept_copy_even_when_stdout_is_broken(offline, tmp_path, capsys, monkeypatch):
+    out = tmp_path / "final.json"
+
+    def failing(*args, **kwargs):
+        raise OSError(errno.EIO, "write failed")
+
+    monkeypatch.setattr(stage0.os, "link", failing)
+    _stdout_breaks_on_json(monkeypatch)
+    with pytest.raises(BrokenPipeError):
+        run(capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out))
+    (kept,) = tmp_path.glob(out.name + ".*.part")
+    assert f"kept in {kept}" in capsys.readouterr().err and not out.exists()
+
+
+def test_count_final_test_prints_the_result_it_cannot_write_even_when_stderr_is_broken(
+    offline, tmp_path, capsys, monkeypatch
+):
+    out = tmp_path / "final.json"
+
+    def failing(*args, **kwargs):
+        raise OSError(errno.EIO, "write failed")
+
+    monkeypatch.setattr(stage0.tempfile, "mkstemp", failing)
+    real_print = builtins.print
+
+    def print_(*args, **kwargs):
+        if kwargs.get("file") is sys.stderr:
+            raise BrokenPipeError(errno.EPIPE, "broken pipe")
+        return real_print(*args, **kwargs)
+
+    monkeypatch.setattr(builtins, "print", print_)
+    code, printed, _ = run(
+        capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out)
+    )
+    assert code == 1 and json.loads(printed)["survivors"] >= 0 and not out.exists()
+
+
+def test_emit_exclusive_removes_the_temporary_file_when_the_fsync_fails(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "r.json"
+
+    def failing(descriptor):
+        raise OSError(errno.ENOSPC, "no space left")
+
+    monkeypatch.setattr(stage0.os, "fsync", failing)
+    with pytest.raises(OSError, match="no space left") as raised:
+        stage0._emit({"a": 1}, out, exclusive=True)
+    # nothing complete was written, so nothing is kept: no ResultKeptError, no out, no temporary file
+    assert not isinstance(raised.value, stage0.ResultKeptError)
+    assert not out.exists() and not list(tmp_path.glob("*.part")) and capsys.readouterr().out == ""
+
+
+def test_emit_exclusive_flushes_the_result_to_disk_before_linking(tmp_path, monkeypatch):
+    out, calls = tmp_path / "r.json", []
+    real_fsync, real_link = os.fsync, os.link
+
+    def fsync(descriptor):
+        calls.append(("fsync", os.fstat(descriptor).st_size))
+        return real_fsync(descriptor)
+
+    def link(source, target):
+        calls.append(("link", Path(source).stat().st_size))
+        return real_link(source, target)
+
+    monkeypatch.setattr(stage0.os, "fsync", fsync)
+    monkeypatch.setattr(stage0.os, "link", link)
+    stage0._emit({"a": 1}, out, exclusive=True)
+    size = out.stat().st_size
+    assert calls == [("fsync", size), ("link", size)]  # the whole text is on disk before out names it
+
+
+def test_count_without_final_test_raises_a_failed_write(offline, tmp_path, capsys, monkeypatch):
+    out = tmp_path / "c.json"
+
+    def failing(*args, **kwargs):
+        raise OSError(errno.EIO, "write failed")
+
+    monkeypatch.setattr(stage0.os, "replace", failing)
+    with pytest.raises(OSError, match="write failed"):
+        run(capsys, "count", "--model", "pythia", "--format", "float32", "--sample", "2", "--out", str(out))
+    # only a final test, whose marker is spent, falls back to printing the result
+    captured = capsys.readouterr()
+    assert captured.out == "" and "could not be written" not in captured.err and not out.exists()
 
 
 def test_cut_final_test_records_its_sample(offline, tmp_path, capsys):

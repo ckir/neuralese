@@ -8,7 +8,7 @@ gap to the direct baseline into three parts:
 3. the winner's curse of matching with one listener (the translator's listener picks the description its own
    beliefs like best, then is scored by a different listener).
 
-Run:  uv run python docs/measurements/stage2/diagnose.py [--root artifacts/messages] [--out PATH]
+Run:  uv run --locked python docs/measurements/stage2/diagnose.py [--root artifacts/messages] [--out PATH]
 
 It changes nothing: the pass rule, the baselines, the translator and the stored scores are used as they are, and
 nothing is written under `--root` (a `--out` under it is refused). Every output says "diagnostic, not deciding".
