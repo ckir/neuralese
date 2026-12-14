@@ -77,4 +77,4 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 uv pip install --extra-index-url https://download.pytorch.org/whl/cpu neuralese-X.Y.Z-py3-none-any.whl
 ```
 
-To cut a release, bump `version` in `pyproject.toml`, commit, and push a matching `vX.Y.Z` tag. `.github/workflows/release.yml` verifies tag-to-version parity, runs `.github/workflows/ci.yml`, builds and smoke-tests the wheel, and publishes the release (tags containing `-` are marked as pre-releases).
+To cut a release, bump `version` in `pyproject.toml`, run `uv lock` and `just check`, commit, and push a matching `vX.Y.Z` tag. `.github/workflows/release.yml` verifies tag-to-version parity, runs `.github/workflows/ci.yml`, builds and smoke-tests the wheel, and publishes the release (pre-release tags such as `v0.1.0rc1` or `v0.1.0-rc.1` are marked as pre-releases).
