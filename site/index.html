@@ -1,0 +1,308 @@
+<!doctype html>
+<!--
+ Copyright (c) 2026 Costas Kirgoussios
+
+ This software is licensed under the PolyForm Noncommercial License 1.0.0.
+ You may obtain a copy of the License at:
+ https://polyformproject.org/licenses/noncommercial/1.0.0/
+-->
+
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Neuralese — Vectors in. Scored English out.</title>
+<meta name="description" content="A translator for AI neuralese where every translation is scored against independent ground truth, trivial baselines, and meaningless-vector controls.">
+<link rel="canonical" href="https://ckir.github.io/neuralese/">
+<meta property="og:title" content="Neuralese — Vectors in. Scored English out.">
+<meta property="og:description" content="Translate AI vectors into English and score every translation beside baselines and meaningless-vector controls.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://ckir.github.io/neuralese/">
+<meta property="og:image" content="https://ckir.github.io/neuralese/assets/og.jpg">
+<link rel="icon" type="image/png" href="./assets/profile.png">
+<link rel="stylesheet" href="./style.css">
+<script src="./script.js" defer></script>
+</head>
+<body>
+<nav class="site-nav" aria-label="Main Navigation">
+  <div class="nav-wrap">
+    <a class="nav-brand" href="./">
+      <img src="./assets/profile.png" width="28" height="28" alt="Neuralese">
+      <span>Neuralese</span>
+    </a>
+    <ul class="nav-links">
+      <li><a href="#how">How It Works</a></li>
+      <li><a href="#results">Results</a></li>
+      <li><a href="#architecture">Architecture</a></li>
+      <li><a href="#install">Quickstart</a></li>
+      <li><a href="#limits">Limits</a></li>
+    </ul>
+    <a class="cta nav-cta" href="#install">Install v0.1.0</a>
+  </div>
+</nav>
+
+<header class="hero">
+  <img class="banner" src="./assets/banner.webp" width="1600" height="900" alt="Neuralese: neon orange-amber colour vectors on the left refracting through a prism into electric cyan verification scores on the right.">
+  <div class="wrap">
+    <h1>Vectors in. Scored English out.</h1>
+    <p class="subline">A translator for AI neuralese where every translation is scored against ground truth, trivial baselines, and meaningless-vector controls.</p>
+    <ol class="stages" aria-label="Evaluation pipeline">
+      <li class="vector"><span class="stage">Listeners</span><span class="role">Human yardstick</span><code>half A + half B</code></li>
+      <li class="vector"><span class="stage">Agents</span><span class="role">16-number colour game</span><code>3 seeds</code></li>
+      <li class="vector"><span class="stage">Translate</span><span class="role">Belief matching</span><code>decline cut-off</code></li>
+      <li class="score"><span class="stage">Baselines</span><span class="role">Random, no-msg, direct</span><code>k = 5</code></li>
+      <li class="score"><span class="stage">Controls</span><span class="role">Random dir &amp; unrelated</span><code>Youden's J</code></li>
+      <li class="score"><span class="stage">Final score</span><span class="role">Once-only test split</span><code>PASS or FAIL</code></li>
+    </ol>
+    <p class="legend">Orange marks training and translation (tuned on development rounds with the half-A listener only). Cyan marks independent evaluation (the untouched half-B scoring listener, baselines, controls, and the once-only test split).</p>
+    <div class="hero-actions">
+      <a class="cta" href="#install">Quickstart &amp; CLI</a>
+      <a class="cta-secondary" href="#results">Recorded Results</a>
+      <a class="cta-secondary" href="https://github.com/ckir/neuralese">GitHub Repository</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="demo" aria-label="CLI Translation and Scoring Demo">
+    <div class="demo-window">
+      <div class="demo-header">
+        <span class="demo-dot red"></span>
+        <span class="demo-dot yellow"></span>
+        <span class="demo-dot green"></span>
+        <span class="demo-title">neuralese — vector translation &amp; held-out scoring</span>
+      </div>
+      <div class="demo-grid">
+        <div class="demo-pane vector-pane">
+          <span class="pane-title">Input &amp; Translation (Messages CLI)</span>
+          <code>$ uv run neuralese messages translate \</code><br>
+          <code>  --round '{"colours": [[10, 80, 50], [20, 80, 50], [200, 80, 50]], "target": 0}'</code>
+          <div class="swatch-row" aria-label="Example colour round">
+            <span class="swatch swatch-target"><span class="swatch-chip swatch-c0" aria-hidden="true"></span>Target 0: [10, 80, 50]</span>
+            <span class="swatch"><span class="swatch-chip swatch-c1" aria-hidden="true"></span>[20, 80, 50]</span>
+            <span class="swatch"><span class="swatch-chip swatch-c2" aria-hidden="true"></span>[200, 80, 50]</span>
+          </div>
+          <code class="demo-muted">vector[16] -&gt; belief match against half-A inventory (T=2, 742 phrases)</code><br>
+          <code class="demo-warn">declined below Youden's J cut-off -&gt; prints "nothing readable"</code>
+        </div>
+        <div class="demo-pane score-pane">
+          <span class="pane-title">Once-Only Final Test Score (Half-B Listener)</span>
+          <code>$ uv run neuralese messages score --final --json</code><br>
+          <code class="demo-ok">[CONTROLS] Beats random, no-message, random-dir &amp; unrelated</code><br>
+          <code>split agree: translator 0.666 | direct (k=5) 0.698 (-0.032)</code><br>
+          <code>close agree: translator 0.545 | direct (k=5) 0.628 (-0.083)</code><br>
+          <code>declined:    far 7.4% | split 11.0% | close 17.4%</code><br>
+          <code class="demo-warn">VERDICT: FAIL (does not beat direct baseline; recorded once)</code>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <h2>Why score every translation?</h2>
+    <p>Neuralese is the numbers AI models use internally or send to each other: vectors that people cannot read. Without independent scoring against baselines and controls, a translator can look fluent while inventing meaning or echoing a leak.</p>
+    <ul class="value-grid">
+      <li class="value-card">
+        <h3>Independent Ground Truth</h3>
+        <p>The Colors in Context human corpus is split by group hash. Half A trains the translator's listener and makes every choice; half B trains the scoring listener, which chooses nothing.</p>
+      </li>
+      <li class="value-card">
+        <h3>Meaningless-Vector Controls</h3>
+        <p>Every score is shown beside random, no-message, and direct (k-nearest) baselines, plus random-direction and unrelated-input controls. Below the cut-off, the translator prints <code>nothing readable</code>.</p>
+      </li>
+      <li class="value-card">
+        <h3>Once-Only Splits &amp; Provenance</h3>
+        <p><code>messages score --final</code> refuses to run twice (<code>FinalExistsError</code>). Every stored part carries a <code>.record.json</code> stamping its commit, seed, format, and SHA-256 input checksums.</p>
+      </li>
+    </ul>
+  </section>
+
+  <section id="results">
+    <h2>Recorded Results</h2>
+    <p>Both halves of the project ran to their stop gates and reported their measurements as observed, without tuning away negative verdicts.</p>
+
+    <div class="result-head">
+      <h3>Stage 2: Messages (Once-Only Final Test)</h3>
+      <span class="badge badge-fail">Reported Verdict: FAIL</span>
+    </div>
+    <p>Agents communicate through 16-number vectors with <strong>99.5%</strong> in-round success across 3 seeds, and human listeners trained on Colors in Context reach <strong>83.5%</strong> target accuracy. On the once-only test split (2,725 split and 2,690 close rounds, half-B scoring listener), the belief-matching translator clears all meaningless-vector controls and stays well under the 50% decline limit (far 7.4%, split 11.0%, close 17.4%), yet trails the direct k=5 nearest-message baseline in all four deciding cells.</p>
+
+    <div class="table-wrap">
+      <table class="spec-table">
+        <thead>
+          <tr>
+            <th>Deciding Cell</th>
+            <th>Translator</th>
+            <th>Direct (k = 5)</th>
+            <th>Margin</th>
+            <th>Seed / Item Figure</th>
+            <th>Passed</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>transfer agree split</td>
+            <td class="num">0.666</td>
+            <td class="num">0.698</td>
+            <td class="num">-0.032</td>
+            <td class="num">0.042 / 0.011</td>
+            <td>No</td>
+          </tr>
+          <tr>
+            <td>transfer agree close</td>
+            <td class="num">0.545</td>
+            <td class="num">0.628</td>
+            <td class="num">-0.083</td>
+            <td class="num">0.023 / 0.012</td>
+            <td>No</td>
+          </tr>
+          <tr>
+            <td>transfer target split</td>
+            <td class="num">0.663</td>
+            <td class="num">0.697</td>
+            <td class="num">-0.035</td>
+            <td class="num">0.045 / 0.011</td>
+            <td>No</td>
+          </tr>
+          <tr>
+            <td>transfer target close</td>
+            <td class="num">0.531</td>
+            <td class="num">0.602</td>
+            <td class="num">-0.070</td>
+            <td class="num">0.027 / 0.012</td>
+            <td>No</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note">
+      <p><strong>Why it missed:</strong> Development diagnostics show the decline cut-offs discard informative translations (without declines, the translator leads direct by +0.025 to +0.036 across all four cells), and matching with a single half-A listener overfits to half A (winner's curse). Per the owner ruling (2026-12-14), there is no v2; see the <a href="https://github.com/ckir/neuralese/blob/main/docs/measurements/2026-12-stage2.md">Stage 2 measurement report</a>.</p>
+    </div>
+
+    <div class="result-head">
+      <h3>Stages 0 &amp; 3: Thoughts (Qwen2.5-1.5B Pilot)</h3>
+      <span class="badge badge-fail">Closed Negative</span>
+    </div>
+    <p>With three worked examples per TwoHopFact category on GPU, Qwen2.5-1.5B passed the Stage 0 survivor bar (788 train+dev survivors, 324 outside the two largest categories; 174 test survivors, 88 outside). A training-only Stage 3 pilot then tested raw and category-centred word readouts across all 28 layers and three activation-swap methods on 628 directed training items.</p>
+
+    <div class="table-wrap">
+      <table class="spec-table">
+        <thead>
+          <tr>
+            <th>Experiment</th>
+            <th>Scope</th>
+            <th>Observed Outcome</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Stage 0 GPU count</td>
+            <td>Qwen2.5-1.5B, float32, 3 examples</td>
+            <td>788 train+dev survivors (324 outside top 2); 174 test (88 outside)</td>
+            <td>Bar met</td>
+          </tr>
+          <tr>
+            <td>Stage 3 pilot</td>
+            <td>628 train items, 166 combinations</td>
+            <td>0 / 166 passed; best (+0.008 vs 0.010 noise outside top 2) failed</td>
+            <td>Closed negative</td>
+          </tr>
+          <tr>
+            <td>Stage 4 (free text)</td>
+            <td>Conditional on Stage 3 pass</td>
+            <td>Not run (owner ruling 2026-12-14: no further thoughts-half work)</td>
+            <td>Not run</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Full logs and exact machine notes live in <a href="https://github.com/ckir/neuralese/blob/main/docs/measurements/2026-12-stage0-gpu.md">2026-12-stage0-gpu.md</a> and <a href="https://github.com/ckir/neuralese/blob/main/docs/measurements/2026-12-stage3.md">2026-12-stage3.md</a>.</p>
+  </section>
+
+  <section id="architecture">
+    <h2>Package architecture</h2>
+    <p>One Python package (<code>src/neuralese/</code>, Python 3.12+, CPU PyTorch by default) with lazy subcommand loading and reproducible threaded execution.</p>
+    <ul class="cards">
+      <li class="card score">
+        <h3>scoring/</h3>
+        <p class="tag">Shared Evaluation Core</p>
+        <p><code>compare.py</code> checks margins against both seed spread and 95% paired item resampling; <code>controls.py</code> builds random-direction and unrelated controls; <code>record.py</code> enforces once-only <code>write_final</code>; <code>splits.py</code> assigns deterministic splits.</p>
+      </li>
+      <li class="card vector">
+        <h3>messages/</h3>
+        <p class="tag">Stage 2 Pipeline</p>
+        <p><code>corpus.py</code>, <code>listener.py</code> (half A and half B), <code>agents.py</code>, <code>translate.py</code> (belief matching with decline cut-offs), <code>baselines.py</code>, <code>gates.py</code>, <code>score.py</code>, and gated CLI workflows in <code>commands.py</code>.</p>
+      </li>
+      <li class="card vector">
+        <h3>thoughts/ &amp; stage0.py</h3>
+        <p class="tag">Open-Model Inspection</p>
+        <p>Pinned loading for Qwen2.5-1.5B and Pythia-410m, layer-level capture/replacement hooks (<code>model.py</code>), TwoHopFact filtering, category worked examples, pair construction, and flushed JSON-lines phase logs.</p>
+      </li>
+      <li class="card score">
+        <h3>Provenance &amp; Cache</h3>
+        <p class="tag">Reproducibility Guardrails</p>
+        <p><code>fetch.py</code> and <code>pins.py</code> download pinned datasets into <code>$NEURALESE_CACHE</code> with SHA-256 verification. <code>records.py</code> and <code>provenance.py</code> stamp every artifact with commit, seed, format, and checksums.</p>
+      </li>
+    </ul>
+  </section>
+
+  <section id="install">
+    <h2>Quickstart &amp; CLI</h2>
+    <p>Everything in the messages pipeline runs on CPU. Install from source with <a href="https://docs.astral.sh/uv/">uv</a> (locked dependencies, Python 3.12+):</p>
+    <ul class="commands">
+      <li><code data-cmd>uv sync</code> <button type="button" data-copy="uv sync" aria-label="Copy command: sync project dependencies">Copy</button></li>
+      <li><code data-cmd>uv run pytest -q</code> <button type="button" data-copy="uv run pytest -q" aria-label="Copy command: run offline test suite">Copy</button></li>
+      <li><code data-cmd>uv run neuralese messages train</code> <button type="button" data-copy="uv run neuralese messages train" aria-label="Copy command: train listeners, agents, and translator">Copy</button></li>
+      <li><code data-cmd>uv run neuralese messages score</code> <button type="button" data-copy="uv run neuralese messages score" aria-label="Copy command: score translator on development games">Copy</button></li>
+      <li><code data-cmd>uv run neuralese messages translate --round '{"colours": [[10, 80, 50], [20, 80, 50], [200, 80, 50]], "target": 0}'</code> <button type="button" data-copy="uv run neuralese messages translate --round '{&quot;colours&quot;: [[10, 80, 50], [20, 80, 50], [200, 80, 50]], &quot;target&quot;: 0}'" aria-label="Copy command: translate one colour round">Copy</button></li>
+    </ul>
+    <h3>Release Wheel (v0.1.0)</h3>
+    <p>Versioned wheels, source distributions, and <code>SHA256SUMS.txt</code> are published on <a href="https://github.com/ckir/neuralese/releases">GitHub Releases</a>:</p>
+    <ul class="commands">
+      <li><code data-cmd>sha256sum -c SHA256SUMS.txt --ignore-missing</code> <button type="button" data-copy="sha256sum -c SHA256SUMS.txt --ignore-missing" aria-label="Copy command: verify release checksums">Copy</button></li>
+      <li><code data-cmd>uv pip install --extra-index-url https://download.pytorch.org/whl/cpu neuralese-0.1.0-py3-none-any.whl</code> <button type="button" data-copy="uv pip install --extra-index-url https://download.pytorch.org/whl/cpu neuralese-0.1.0-py3-none-any.whl" aria-label="Copy command: install wheel with CPU torch">Copy</button></li>
+    </ul>
+    <p id="copy-status" class="sr-only" role="status"></p>
+  </section>
+
+  <section id="limits">
+    <h2>Honest limits &amp; documentation</h2>
+    <p>These two boundaries from the project <a href="https://github.com/ckir/neuralese/blob/main/README.md">README</a> govern every claim the repository makes:</p>
+    <blockquote>
+      <p>A good score means the translator is right about what the tests cover. It does not mean it reads everything the model is thinking.</p>
+    </blockquote>
+    <blockquote>
+      <p>The messages half translates agents trained here on a colour game, not production AI systems.</p>
+    </blockquote>
+    <ul>
+      <li><a href="https://github.com/ckir/neuralese/blob/main/docs/superpowers/specs/2026-12-10-neuralese-translator-design.md">Architecture &amp; Anti-Goals Design Spec</a></li>
+      <li><a href="https://github.com/ckir/neuralese/blob/main/docs/measurements/2026-12-stage2.md">Stage 2 Messages Measurements &amp; Final Test Record</a></li>
+      <li><a href="https://github.com/ckir/neuralese/blob/main/docs/measurements/2026-12-stage3.md">Stage 3 Thoughts Training-Only Pilot Report</a></li>
+      <li><a href="https://github.com/ckir/neuralese/blob/main/docs/accepted-boundaries.md">Accepted Testing Boundaries</a></li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap footer-grid">
+    <img src="./assets/profile.png" width="96" height="96" alt="Neuralese emblem">
+    <div>
+      <p>Licensed under <a href="https://github.com/ckir/neuralese/blob/main/LICENSE">PolyForm Noncommercial 1.0.0</a>.</p>
+      <nav aria-label="Project links">
+        <a href="./">Home</a> |
+        <a href="#results">Results</a> |
+        <a href="#install">Quickstart</a> |
+        <a href="https://github.com/ckir/neuralese">Repository</a> |
+        <a href="https://github.com/ckir/neuralese/releases">Releases</a> |
+        <a href="https://github.com/ckir/neuralese/issues">Issues</a>
+      </nav>
+      <p class="fine">Pinned datasets and model weights are not committed to this repository; they are fetched on first use into <code>$NEURALESE_CACHE</code> with SHA-256 verification.</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
