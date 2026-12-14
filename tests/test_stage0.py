@@ -1829,6 +1829,39 @@ def test_count_final_test_prints_the_result_it_cannot_write_even_when_stderr_is_
     assert code == 1 and json.loads(printed)["survivors"] >= 0 and not out.exists()
 
 
+def test_emit_exclusive_flushes_the_result_to_disk_before_linking(tmp_path, monkeypatch):
+    out, calls = tmp_path / "r.json", []
+    real_fsync, real_link = os.fsync, os.link
+
+    def fsync(descriptor):
+        calls.append(("fsync", os.fstat(descriptor).st_size))
+        return real_fsync(descriptor)
+
+    def link(source, target):
+        calls.append(("link", Path(source).stat().st_size))
+        return real_link(source, target)
+
+    monkeypatch.setattr(stage0.os, "fsync", fsync)
+    monkeypatch.setattr(stage0.os, "link", link)
+    stage0._emit({"a": 1}, out, exclusive=True)
+    size = out.stat().st_size
+    assert calls == [("fsync", size), ("link", size)]  # the whole text is on disk before out names it
+
+
+def test_count_without_final_test_raises_a_failed_write(offline, tmp_path, capsys, monkeypatch):
+    out = tmp_path / "c.json"
+
+    def failing(*args, **kwargs):
+        raise OSError(errno.EIO, "write failed")
+
+    monkeypatch.setattr(stage0.os, "replace", failing)
+    with pytest.raises(OSError, match="write failed"):
+        run(capsys, "count", "--model", "pythia", "--format", "float32", "--sample", "2", "--out", str(out))
+    # only a final test, whose marker is spent, falls back to printing the result
+    captured = capsys.readouterr()
+    assert captured.out == "" and "could not be written" not in captured.err and not out.exists()
+
+
 def test_cut_final_test_records_its_sample(offline, tmp_path, capsys):
     base = ("count", "--model", "pythia", "--format", "float32", "--final-test", "--out")
     cut, whole = tmp_path / "cut.json", tmp_path / "whole.json"
