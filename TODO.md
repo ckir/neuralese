@@ -12,10 +12,3 @@ commit that resolves it.
   paths. To detect it, list RECORD entries that are missing on disk:
   `cd .venv/lib/python3.*/site-packages && python3 -c "import csv,glob,os; print([r for f in glob.glob('*.dist-info/RECORD') for r,*_ in csv.reader(open(f)) if not r.startswith('..') and '__pycache__' not in r and not os.path.exists(r)])"`.
   If it happens again, record the time and every command run against `.venv` in the minutes before it.
-- [ ] `neuralese stage0 check --model qwen --format float32 --device cuda` fails on an RTX PRO 4000 Blackwell
-  ("batched prediction differs from single-prompt prediction"): the largest last-token logit difference between the
-  batched and single-prompt runs was 3.2e-5, above the float32 tolerance in `model._agree`
-  (`src/neuralese/thoughts/model.py:269`, rtol 1e-4, atol 1e-5); the top token agreed on all three check prompts and
-  TF32 was off (`docs/measurements/2026-12-stage3.md`, "Machine facts"). Decide whether the float32 tolerance should
-  be looser on a GPU, or the check should compare top tokens there, before the next GPU run that relies on
-  `stage0 check`.
