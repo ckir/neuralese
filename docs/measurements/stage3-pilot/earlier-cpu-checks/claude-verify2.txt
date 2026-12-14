@@ -1,0 +1,28 @@
+phrase-end kinds over train pairs: {('both-template', 'outside'): 43, ('both-other', 'outside'): 88, ('both-template', 'two-cats'): 183}
+L00 ' born': nonzero probs 57, max logit 133.9
+L00 ' located': nonzero probs 512, max logit 121.2
+pair | endA | endB | moved@L12
+0 ' capital' ' capital' False capital-cntry-president
+1 ' located' ' located' False univ-hqcity-cntry
+2 'roc' 'ong' True founder-dev-hqcntry
+3 "'" "'" False anthem-cntry-capital
+4 ' born' ' born' False person-birthcity-cntry
+5 ' located' ' located' False univ-hqcity-cntry
+6 ' capital' ' capital' False capital-cntry-president
+7 ' born' ' born' False person-birthcity-cntry
+8 ' university' ' university' False person-uguniv-hqcntry
+9 ' located' ' located' False univ-hqcity-cntry
+10 ' born' ' born' False person-birthcity-cntry
+11 ' Qing' 'ama' True person-spouse-birthcntry
+12 ' located' ' located' False univ-hqcity-cntry
+13 ' born' ' born' False person-birthcity-cntry
+14 ' Teeth' ' Red' True novel-author-birthcity
+15 ' born' ' born' False person-birthcity-cntry
+16 ' located' ' located' False univ-hqcity-cntry
+17 ' born' ' born' False person-birthcity-cntry
+18 ' born' ' born' False person-birthcity-cntry
+19 'ara' 'hi' True person-spouse-birthcntry
+identity prompt L8: fact in top-3 0/40, phrase-end token copied into top-3 33/40
+identity prompt L12: fact in top-3 0/40, phrase-end token copied into top-3 24/40
+identity prompt L16: fact in top-3 0/40, phrase-end token copied into top-3 2/40
+identity prompt L20: fact in top-3 0/40, phrase-end token copied into top-3 0/40

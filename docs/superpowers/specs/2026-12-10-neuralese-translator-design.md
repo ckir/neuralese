@@ -271,6 +271,10 @@ target; the listener must pick it.
 
 ### Stage 3: thoughts, fixed sentences
 
+**Status (owner ruling 2026-12-14): closed, negative.** A training-only pilot on Qwen2.5-1.5B found no layer,
+word readout and swap method that passes (`docs/measurements/2026-12-stage3.md`); the section below is the design as
+approved and was not built. See "Owner rulings after stage 0".
+
 - **Unit.** One vector: the model's running internal state at one layer and one token position.
   `neuralese thoughts translate` takes a prompt and a position (default: the last token) and prints one
   statement per layer. The position is a token index counted from 0 over the prompt as the model's
@@ -372,6 +376,8 @@ target; the listener must pick it.
 
 ### Stage 4: thoughts, readable English (conditional)
 
+**Status (2026-12-14, the controller's call): not run**, because it is conditional on stage 3, which closed negative.
+
 - Add readouts that let the model put its own vector into words: first a single-word fill-in, then short
   free text.
 - The single-word fill-in is scored by the stage 3 word rule. For free text, "names the fact" is decided
@@ -426,6 +432,7 @@ target; the listener must pick it.
 
 ## Owner rulings after stage 0
 
+- 2026-12-14 (stage 3): CPU checks on training questions showed the plain word readout almost never names the middle fact at the end of the middle-fact phrase, and a single-position swap moves the answer only where that phrase ends on the first entity's own name. After an agy consult the owner ruled: amend stage 3 and run a training-only pilot on a rented GPU first, with a stop gate (report to the owner if nothing passes on training questions). The pilot (raw and category-centred word readouts at the phrase end and the last token; single-position, attention-isolated and whole-phrase swaps at layers 0-27; random-direction and unrelated-question controls; the `compare.py` bar on all items and outside the two named categories) found no passing combination. The owner then ruled, with agy agreeing: stage 3 is written up as a negative result scoped to what was tested (`docs/measurements/2026-12-stage3.md`), without a further check of the fitted correction or detectors, and development and test are not scored. Not owner rulings (the controller's calls, open to correction): stage 4 is not run, since it is conditional on stage 3; and since agy ran the model on 18 of the 76 development pairs during planning, any later thoughts-half use of development leaves them out or discloses them.
 - 2026-12-12 (stage 2 plan, `docs/superpowers/plans/2026-12-12-neuralese-stage2-messages.md`, Decisions): the owner ruled, after agy consults: the training games are split 50/50 by game into half A (the translator's listener, init seed 10) and half B (the scoring listener, init seed 20), and the inventory comes from half A; every development choice (the inventory threshold T, the decline cut-offs, the direct baseline's k) is made with the half-A listener, and the scoring listener chooses nothing; a message is declined when its best divergence is above a cut-off set on development by Youden's J, one per condition with real messages against random-direction and unrelated messages pooled (unrelated deranged within the condition), and one for bare vectors with real messages against random-direction vectors only; the direct baseline's pool is every human-correct training round of both halves; there is no cross-target measure, and the agent listener's own target accuracy on the transfer contexts is reported per condition with no pass condition; one score record per measure and condition plus a verdict; the seed figure is the spread of the per-seed margins and an item is a round averaged over seeds and contexts; "no message" scores 1/3; a control vector's agree is measured against the agent's pick for the real message; the channel is normalised before the noise; the human listener is a factored dual encoder.
 - 2026-12-12 (stage 2 plan, later): the bare mode above (a vector with no round, over a fixed bank) is removed, so `messages translate --vector` needs `--round`. Measured on development: over a fixed bank of 192 contexts, 1,800 real messages could not be told from random-direction vectors (Youden's J 0.000 on the best divergence, at most 0.047 on four other statistics), and an all-zero vector matched better than real messages; agy reproduced it. Also ruled (agy agreed): `translate --round` accepts only lightness 50, the only lightness in the corpus, and rejects a round with two colours closer than 3.5 in CIEDE2000 (they look the same; 3 of the 47,041 corpus rounds fall under it). The bare-mode text under "Which contexts" above is superseded by this entry.
 - 2026-12-12: after the branch review (`docs/measurements/2026-12-stage0-gpu.md`, "After the branch review") the owner ruled: the recorded stage 0 results are kept as recorded; an answer counts only through a clean name, with no fallback to all aliases (facts keep the fallback); stage 3 takes each question's accepted names from `filters.accepted_names`, with the prefix rebuilt from the recorded examples, and drops a recorded pair in which either question has no accepted answer or fact name (training and development: 788 to 780 survivors, 316 outside the two categories), then checks the test floors again; survivors whose answer is written in their own second-step prompt are kept and reported separately.

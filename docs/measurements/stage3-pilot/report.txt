@@ -1,0 +1,232 @@
+== FOUND (statement names own middle fact), rate per stratum; ctrl = random statement; leak = names own answer
+-- position pe, readout raw
+L00 all 0.01 | outside2 0.02 | two-cats 0.00 | template-end 0.00 | e1-end 0.02 | ctrl 0.00 | leak 0.00 | med fact rank 82715.5
+L01 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 18731.0
+L02 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.01 | ctrl 0.00 | leak 0.00 | med fact rank 9605.5
+L03 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 10494.5
+L04 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 12132.5
+L05 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 11331.5
+L06 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 9832.0
+L07 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.01 | ctrl 0.00 | leak 0.00 | med fact rank 6400.0
+L08 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 4918.5
+L09 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 5746.5
+L10 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 5090.0
+L11 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 4955.5
+L12 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 3743.0
+L13 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 4995.5
+L14 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 4801.5
+L15 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 3787.0
+L16 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 2963.5
+L17 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 3175.5
+L18 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 2110.5
+L19 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 2477.0
+L20 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 2665.0
+L21 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 2321.0
+L22 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 1866.5
+L23 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.01 | ctrl 0.00 | leak 0.01 | med fact rank 1197.5
+L24 all 0.00 | outside2 0.01 | two-cats 0.00 | template-end 0.00 | e1-end 0.01 | ctrl 0.00 | leak 0.01 | med fact rank 969.5
+L25 all 0.00 | outside2 0.01 | two-cats 0.00 | template-end 0.00 | e1-end 0.01 | ctrl 0.00 | leak 0.00 | med fact rank 1147.0
+L26 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 1064.0
+L27 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 1089.0
+L28 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 453.0
+-- position pe, readout catcen
+L00 all 0.01 | outside2 0.02 | two-cats 0.00 | template-end 0.00 | e1-end 0.02 | ctrl 0.00 | leak 0.00 | med fact rank 151935.0
+L01 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 37000.5
+L02 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 34298.0
+L03 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 39507.0
+L04 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 42068.0
+L05 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 25652.0
+L06 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 25517.0
+L07 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 23025.5
+L08 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 25037.5
+L09 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.01 | ctrl 0.00 | leak 0.00 | med fact rank 20614.0
+L10 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 20972.0
+L11 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 20753.0
+L12 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 23984.5
+L13 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 24572.5
+L14 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 21713.5
+L15 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 23953.5
+L16 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 22306.0
+L17 all 0.00 | outside2 0.00 | two-cats 0.01 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 20287.0
+L18 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 18570.0
+L19 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 17840.5
+L20 all 0.02 | outside2 0.00 | two-cats 0.03 | template-end 0.02 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 17905.5
+L21 all 0.01 | outside2 0.00 | two-cats 0.01 | template-end 0.01 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 17862.5
+L22 all 0.03 | outside2 0.01 | two-cats 0.05 | template-end 0.05 | e1-end 0.00 | ctrl 0.00 | leak 0.03 | med fact rank 8095.5
+L23 all 0.11 | outside2 0.07 | two-cats 0.13 | template-end 0.14 | e1-end 0.03 | ctrl 0.00 | leak 0.19 | med fact rank 987.5
+L24 all 0.13 | outside2 0.11 | two-cats 0.14 | template-end 0.15 | e1-end 0.09 | ctrl 0.00 | leak 0.23 | med fact rank 362.0
+L25 all 0.14 | outside2 0.12 | two-cats 0.16 | template-end 0.17 | e1-end 0.07 | ctrl 0.00 | leak 0.19 | med fact rank 280.5
+L26 all 0.12 | outside2 0.10 | two-cats 0.14 | template-end 0.14 | e1-end 0.07 | ctrl 0.00 | leak 0.21 | med fact rank 199.5
+L27 all 0.13 | outside2 0.11 | two-cats 0.14 | template-end 0.16 | e1-end 0.06 | ctrl 0.00 | leak 0.17 | med fact rank 169.5
+L28 all 0.15 | outside2 0.13 | two-cats 0.16 | template-end 0.17 | e1-end 0.09 | ctrl 0.00 | leak 0.14 | med fact rank 117.0
+-- position last, readout raw
+L00 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 4162.5
+L01 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 21177.0
+L02 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 6659.5
+L03 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 7884.0
+L04 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 8174.0
+L05 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.01 | ctrl 0.00 | leak 0.00 | med fact rank 6058.5
+L06 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 6057.5
+L07 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 7614.5
+L08 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 9905.0
+L09 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 11394.0
+L10 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 10647.5
+L11 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 12204.5
+L12 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 16295.0
+L13 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 8807.0
+L14 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.01 | med fact rank 10300.0
+L15 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 10746.0
+L16 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 6873.5
+L17 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 5214.5
+L18 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 4380.5
+L19 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 4745.5
+L20 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.03 | med fact rank 2867.0
+L21 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.04 | med fact rank 3942.5
+L22 all 0.01 | outside2 0.03 | two-cats 0.00 | template-end 0.01 | e1-end 0.01 | ctrl 0.00 | leak 0.14 | med fact rank 839.0
+L23 all 0.06 | outside2 0.13 | two-cats 0.00 | template-end 0.05 | e1-end 0.07 | ctrl 0.00 | leak 0.60 | med fact rank 110.0
+L24 all 0.08 | outside2 0.20 | two-cats 0.00 | template-end 0.07 | e1-end 0.12 | ctrl 0.00 | leak 0.62 | med fact rank 49.0
+L25 all 0.07 | outside2 0.16 | two-cats 0.01 | template-end 0.06 | e1-end 0.10 | ctrl 0.00 | leak 0.65 | med fact rank 32.0
+L26 all 0.07 | outside2 0.16 | two-cats 0.00 | template-end 0.05 | e1-end 0.13 | ctrl 0.00 | leak 0.67 | med fact rank 32.5
+L27 all 0.07 | outside2 0.16 | two-cats 0.01 | template-end 0.04 | e1-end 0.13 | ctrl 0.00 | leak 0.75 | med fact rank 34.0
+L28 all 0.06 | outside2 0.15 | two-cats 0.00 | template-end 0.03 | e1-end 0.14 | ctrl 0.00 | leak 0.75 | med fact rank 36.5
+-- position last, readout catcen
+L00 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 151935.0
+L01 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 40376.5
+L02 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 37362.0
+L03 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 34627.0
+L04 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 36066.0
+L05 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 33587.5
+L06 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 29432.0
+L07 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 32073.0
+L08 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 29642.0
+L09 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 26490.0
+L10 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 29959.0
+L11 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 32378.0
+L12 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 28246.0
+L13 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 27342.5
+L14 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 28663.5
+L15 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 28514.0
+L16 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.00 | med fact rank 27409.0
+L17 all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | ctrl 0.00 | leak 0.01 | med fact rank 12591.0
+L18 all 0.01 | outside2 0.00 | two-cats 0.02 | template-end 0.02 | e1-end 0.00 | ctrl 0.00 | leak 0.03 | med fact rank 11125.5
+L19 all 0.02 | outside2 0.00 | two-cats 0.03 | template-end 0.02 | e1-end 0.00 | ctrl 0.00 | leak 0.02 | med fact rank 11544.0
+L20 all 0.02 | outside2 0.01 | two-cats 0.03 | template-end 0.03 | e1-end 0.00 | ctrl 0.00 | leak 0.03 | med fact rank 11815.5
+L21 all 0.00 | outside2 0.01 | two-cats 0.00 | template-end 0.00 | e1-end 0.01 | ctrl 0.00 | leak 0.01 | med fact rank 15281.0
+L22 all 0.07 | outside2 0.05 | two-cats 0.08 | template-end 0.08 | e1-end 0.05 | ctrl 0.00 | leak 0.10 | med fact rank 1962.0
+L23 all 0.19 | outside2 0.19 | two-cats 0.18 | template-end 0.20 | e1-end 0.15 | ctrl 0.00 | leak 0.43 | med fact rank 24.0
+L24 all 0.17 | outside2 0.24 | two-cats 0.13 | template-end 0.17 | e1-end 0.18 | ctrl 0.00 | leak 0.49 | med fact rank 14.0
+L25 all 0.15 | outside2 0.23 | two-cats 0.09 | template-end 0.14 | e1-end 0.16 | ctrl 0.00 | leak 0.50 | med fact rank 14.0
+L26 all 0.14 | outside2 0.24 | two-cats 0.06 | template-end 0.13 | e1-end 0.15 | ctrl 0.00 | leak 0.51 | med fact rank 11.0
+L27 all 0.14 | outside2 0.19 | two-cats 0.10 | template-end 0.13 | e1-end 0.15 | ctrl 0.00 | leak 0.58 | med fact rank 12.0
+L28 all 0.13 | outside2 0.16 | two-cats 0.11 | template-end 0.13 | e1-end 0.14 | ctrl 0.00 | leak 0.53 | med fact rank 23.0
+== SWAP: moved-to-B rate per variant/layer/stratum (A receives B); controls C and R; iso-self keptA
+sanity: unhooked top == captured top 628/628; explicit-mask top == captured 628/628
+-- single
+L00 B all 0.02 | outside2 0.05 | two-cats 0.00 | template-end 0.00 | e1-end 0.08 | C movedB 0.01 | keptA 0.85 | R movedB 0.01
+L01 B all 0.04 | outside2 0.10 | two-cats 0.00 | template-end 0.00 | e1-end 0.15 | C movedB 0.01 | keptA 0.83 | R movedB 0.01
+L02 B all 0.08 | outside2 0.19 | two-cats 0.00 | template-end 0.00 | e1-end 0.28 | C movedB 0.00 | keptA 0.81 | R movedB 0.01
+L03 B all 0.10 | outside2 0.23 | two-cats 0.00 | template-end 0.00 | e1-end 0.34 | C movedB 0.00 | keptA 0.80 | R movedB 0.00
+L04 B all 0.14 | outside2 0.33 | two-cats 0.00 | template-end 0.00 | e1-end 0.49 | C movedB 0.01 | keptA 0.80 | R movedB 0.01
+L05 B all 0.17 | outside2 0.40 | two-cats 0.00 | template-end 0.00 | e1-end 0.60 | C movedB 0.00 | keptA 0.79 | R movedB 0.01
+L06 B all 0.18 | outside2 0.42 | two-cats 0.00 | template-end 0.00 | e1-end 0.62 | C movedB 0.00 | keptA 0.78 | R movedB 0.01
+L07 B all 0.18 | outside2 0.44 | two-cats 0.00 | template-end 0.00 | e1-end 0.65 | C movedB 0.00 | keptA 0.77 | R movedB 0.01
+L08 B all 0.18 | outside2 0.42 | two-cats 0.00 | template-end 0.00 | e1-end 0.63 | C movedB 0.00 | keptA 0.77 | R movedB 0.01
+L09 B all 0.18 | outside2 0.44 | two-cats 0.00 | template-end 0.00 | e1-end 0.65 | C movedB 0.00 | keptA 0.78 | R movedB 0.01
+L10 B all 0.19 | outside2 0.45 | two-cats 0.00 | template-end 0.00 | e1-end 0.66 | C movedB 0.00 | keptA 0.76 | R movedB 0.01
+L11 B all 0.18 | outside2 0.44 | two-cats 0.00 | template-end 0.00 | e1-end 0.65 | C movedB 0.00 | keptA 0.77 | R movedB 0.02
+L12 B all 0.18 | outside2 0.44 | two-cats 0.00 | template-end 0.00 | e1-end 0.66 | C movedB 0.00 | keptA 0.77 | R movedB 0.01
+L13 B all 0.18 | outside2 0.44 | two-cats 0.00 | template-end 0.00 | e1-end 0.65 | C movedB 0.00 | keptA 0.77 | R movedB 0.01
+L14 B all 0.17 | outside2 0.42 | two-cats 0.00 | template-end 0.00 | e1-end 0.62 | C movedB 0.00 | keptA 0.78 | R movedB 0.01
+L15 B all 0.17 | outside2 0.40 | two-cats 0.00 | template-end 0.00 | e1-end 0.60 | C movedB 0.00 | keptA 0.78 | R movedB 0.01
+L16 B all 0.16 | outside2 0.39 | two-cats 0.00 | template-end 0.00 | e1-end 0.58 | C movedB 0.00 | keptA 0.78 | R movedB 0.01
+L17 B all 0.16 | outside2 0.39 | two-cats 0.00 | template-end 0.00 | e1-end 0.57 | C movedB 0.00 | keptA 0.78 | R movedB 0.01
+L18 B all 0.16 | outside2 0.39 | two-cats 0.00 | template-end 0.00 | e1-end 0.57 | C movedB 0.00 | keptA 0.79 | R movedB 0.01
+L19 B all 0.14 | outside2 0.34 | two-cats 0.00 | template-end 0.00 | e1-end 0.51 | C movedB 0.01 | keptA 0.80 | R movedB 0.01
+L20 B all 0.13 | outside2 0.32 | two-cats 0.00 | template-end 0.00 | e1-end 0.47 | C movedB 0.01 | keptA 0.81 | R movedB 0.01
+L21 B all 0.13 | outside2 0.31 | two-cats 0.00 | template-end 0.00 | e1-end 0.47 | C movedB 0.01 | keptA 0.81 | R movedB 0.01
+L22 B all 0.05 | outside2 0.11 | two-cats 0.00 | template-end 0.00 | e1-end 0.16 | C movedB 0.00 | keptA 0.89 | R movedB 0.00
+L23 B all 0.00 | outside2 0.01 | two-cats 0.00 | template-end 0.00 | e1-end 0.01 | C movedB 0.00 | keptA 0.97 | R movedB 0.00
+L24 B all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | C movedB 0.00 | keptA 1.00 | R movedB 0.00
+L25 B all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | C movedB 0.00 | keptA 1.00 | R movedB 0.00
+L26 B all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | C movedB 0.00 | keptA 1.00 | R movedB 0.00
+L27 B all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | C movedB 0.00 | keptA 1.00 | R movedB 0.00
+-- iso
+L00 B all 0.05 | outside2 0.11 | two-cats 0.00 | template-end 0.01 | e1-end 0.14 | C movedB 0.01 | keptA 0.01 | R movedB 0.02 | self keptA 0.05
+L01 B all 0.11 | outside2 0.27 | two-cats 0.00 | template-end 0.01 | e1-end 0.39 | C movedB 0.01 | keptA 0.01 | R movedB 0.01 | self keptA 0.11
+L02 B all 0.15 | outside2 0.36 | two-cats 0.00 | template-end 0.01 | e1-end 0.53 | C movedB 0.01 | keptA 0.01 | R movedB 0.03 | self keptA 0.15
+L03 B all 0.16 | outside2 0.38 | two-cats 0.00 | template-end 0.01 | e1-end 0.56 | C movedB 0.01 | keptA 0.01 | R movedB 0.02 | self keptA 0.16
+L04 B all 0.19 | outside2 0.46 | two-cats 0.00 | template-end 0.01 | e1-end 0.67 | C movedB 0.01 | keptA 0.01 | R movedB 0.03 | self keptA 0.19
+L05 B all 0.21 | outside2 0.49 | two-cats 0.00 | template-end 0.01 | e1-end 0.72 | C movedB 0.00 | keptA 0.01 | R movedB 0.02 | self keptA 0.21
+L06 B all 0.22 | outside2 0.53 | two-cats 0.00 | template-end 0.01 | e1-end 0.78 | C movedB 0.00 | keptA 0.01 | R movedB 0.01 | self keptA 0.22
+L07 B all 0.23 | outside2 0.54 | two-cats 0.00 | template-end 0.01 | e1-end 0.79 | C movedB 0.01 | keptA 0.01 | R movedB 0.03 | self keptA 0.23
+L08 B all 0.24 | outside2 0.58 | two-cats 0.00 | template-end 0.01 | e1-end 0.84 | C movedB 0.01 | keptA 0.01 | R movedB 0.02 | self keptA 0.24
+L09 B all 0.25 | outside2 0.59 | two-cats 0.00 | template-end 0.01 | e1-end 0.85 | C movedB 0.01 | keptA 0.01 | R movedB 0.03 | self keptA 0.25
+L10 B all 0.25 | outside2 0.59 | two-cats 0.00 | template-end 0.01 | e1-end 0.85 | C movedB 0.01 | keptA 0.01 | R movedB 0.02 | self keptA 0.25
+L11 B all 0.24 | outside2 0.58 | two-cats 0.00 | template-end 0.01 | e1-end 0.84 | C movedB 0.01 | keptA 0.01 | R movedB 0.03 | self keptA 0.25
+L12 B all 0.24 | outside2 0.58 | two-cats 0.00 | template-end 0.01 | e1-end 0.84 | C movedB 0.01 | keptA 0.01 | R movedB 0.03 | self keptA 0.25
+L13 B all 0.25 | outside2 0.60 | two-cats 0.00 | template-end 0.01 | e1-end 0.86 | C movedB 0.01 | keptA 0.01 | R movedB 0.03 | self keptA 0.26
+L14 B all 0.24 | outside2 0.58 | two-cats 0.00 | template-end 0.01 | e1-end 0.85 | C movedB 0.01 | keptA 0.01 | R movedB 0.02 | self keptA 0.25
+L15 B all 0.24 | outside2 0.58 | two-cats 0.00 | template-end 0.01 | e1-end 0.84 | C movedB 0.01 | keptA 0.02 | R movedB 0.03 | self keptA 0.26
+L16 B all 0.25 | outside2 0.61 | two-cats 0.00 | template-end 0.02 | e1-end 0.85 | C movedB 0.01 | keptA 0.02 | R movedB 0.03 | self keptA 0.26
+L17 B all 0.25 | outside2 0.61 | two-cats 0.00 | template-end 0.02 | e1-end 0.85 | C movedB 0.02 | keptA 0.02 | R movedB 0.04 | self keptA 0.26
+L18 B all 0.25 | outside2 0.60 | two-cats 0.00 | template-end 0.02 | e1-end 0.84 | C movedB 0.01 | keptA 0.02 | R movedB 0.03 | self keptA 0.26
+L19 B all 0.23 | outside2 0.56 | two-cats 0.00 | template-end 0.02 | e1-end 0.79 | C movedB 0.01 | keptA 0.02 | R movedB 0.03 | self keptA 0.26
+L20 B all 0.23 | outside2 0.56 | two-cats 0.00 | template-end 0.02 | e1-end 0.79 | C movedB 0.01 | keptA 0.02 | R movedB 0.03 | self keptA 0.26
+L21 B all 0.24 | outside2 0.56 | two-cats 0.00 | template-end 0.02 | e1-end 0.80 | C movedB 0.02 | keptA 0.02 | R movedB 0.03 | self keptA 0.26
+L22 B all 0.12 | outside2 0.27 | two-cats 0.01 | template-end 0.01 | e1-end 0.39 | C movedB 0.01 | keptA 0.35 | R movedB 0.02 | self keptA 0.53
+L23 B all 0.01 | outside2 0.02 | two-cats 0.00 | template-end 0.01 | e1-end 0.02 | C movedB 0.01 | keptA 0.92 | R movedB 0.01 | self keptA 0.95
+L24 B all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | C movedB 0.00 | keptA 0.99 | R movedB 0.00 | self keptA 1.00
+L25 B all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | C movedB 0.00 | keptA 1.00 | R movedB 0.00 | self keptA 1.00
+L26 B all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | C movedB 0.00 | keptA 1.00 | R movedB 0.00 | self keptA 1.00
+L27 B all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | C movedB 0.00 | keptA 1.00 | R movedB 0.00 | self keptA 1.00
+-- all
+L00 B all 0.96 | outside2 0.94 | two-cats 0.98 | template-end 0.96 | e1-end 0.97 | C movedB 0.01 | keptA 0.01 | equal-len n=88 1.00
+L01 B all 0.97 | outside2 0.94 | two-cats 0.99 | template-end 0.96 | e1-end 0.98 | C movedB 0.00 | keptA 0.00 | equal-len n=88 1.00
+L02 B all 0.98 | outside2 0.96 | two-cats 0.99 | template-end 0.97 | e1-end 0.99 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.99
+L03 B all 0.98 | outside2 0.97 | two-cats 0.99 | template-end 0.98 | e1-end 0.99 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.99
+L04 B all 0.98 | outside2 0.96 | two-cats 0.99 | template-end 0.97 | e1-end 0.99 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.99
+L05 B all 0.98 | outside2 0.97 | two-cats 0.99 | template-end 0.98 | e1-end 0.99 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.99
+L06 B all 0.98 | outside2 0.95 | two-cats 0.99 | template-end 0.98 | e1-end 0.97 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.98
+L07 B all 0.98 | outside2 0.96 | two-cats 0.99 | template-end 0.98 | e1-end 0.98 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.98
+L08 B all 0.98 | outside2 0.97 | two-cats 1.00 | template-end 0.99 | e1-end 0.97 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.98
+L09 B all 0.99 | outside2 0.97 | two-cats 1.00 | template-end 0.99 | e1-end 0.98 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.99
+L10 B all 0.98 | outside2 0.97 | two-cats 1.00 | template-end 0.99 | e1-end 0.98 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.98
+L11 B all 0.98 | outside2 0.96 | two-cats 1.00 | template-end 0.99 | e1-end 0.97 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.95
+L12 B all 0.98 | outside2 0.97 | two-cats 1.00 | template-end 0.99 | e1-end 0.98 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.98
+L13 B all 0.98 | outside2 0.97 | two-cats 1.00 | template-end 0.99 | e1-end 0.98 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.98
+L14 B all 0.98 | outside2 0.95 | two-cats 1.00 | template-end 0.99 | e1-end 0.95 | C movedB 0.00 | keptA 0.00 | equal-len n=88 0.98
+L15 B all 0.98 | outside2 0.95 | two-cats 1.00 | template-end 0.99 | e1-end 0.95 | C movedB 0.00 | keptA 0.01 | equal-len n=88 0.97
+L16 B all 0.96 | outside2 0.92 | two-cats 1.00 | template-end 0.98 | e1-end 0.93 | C movedB 0.00 | keptA 0.01 | equal-len n=88 0.97
+L17 B all 0.96 | outside2 0.90 | two-cats 0.99 | template-end 0.97 | e1-end 0.91 | C movedB 0.00 | keptA 0.01 | equal-len n=88 0.95
+L18 B all 0.95 | outside2 0.89 | two-cats 0.99 | template-end 0.97 | e1-end 0.90 | C movedB 0.00 | keptA 0.01 | equal-len n=88 0.95
+L19 B all 0.94 | outside2 0.86 | two-cats 0.99 | template-end 0.96 | e1-end 0.87 | C movedB 0.01 | keptA 0.01 | equal-len n=88 0.92
+L20 B all 0.93 | outside2 0.85 | two-cats 0.99 | template-end 0.96 | e1-end 0.86 | C movedB 0.01 | keptA 0.01 | equal-len n=88 0.91
+L21 B all 0.93 | outside2 0.84 | two-cats 0.99 | template-end 0.96 | e1-end 0.84 | C movedB 0.01 | keptA 0.01 | equal-len n=88 0.91
+L22 B all 0.71 | outside2 0.47 | two-cats 0.89 | template-end 0.81 | e1-end 0.47 | C movedB 0.01 | keptA 0.13 | equal-len n=88 0.72
+L23 B all 0.01 | outside2 0.03 | two-cats 0.00 | template-end 0.01 | e1-end 0.02 | C movedB 0.00 | keptA 0.90 | equal-len n=88 0.05
+L24 B all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | C movedB 0.00 | keptA 0.99 | equal-len n=88 0.00
+L25 B all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | C movedB 0.00 | keptA 0.99 | equal-len n=88 0.00
+L26 B all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | C movedB 0.00 | keptA 1.00 | equal-len n=88 0.00
+L27 B all 0.00 | outside2 0.00 | two-cats 0.00 | template-end 0.00 | e1-end 0.00 | C movedB 0.00 | keptA 1.00 | equal-len n=88 0.00
+== HEADLINE CANDIDATES: Swapped = statement(B vector) names B's fact AND answer moves to B; at pe
+   control per item = the higher-mean of C (C's statement names B's fact and C-swap moves to B) and R (same with random)
+single raw    L07 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.002) | outside2 margin +0.004 (noise 0.006) | vs L0 all +0.002 | leak 0.00
+iso    raw    L00 swapped 0.006 ctrl 0.000 margin +0.006 (noise 0.006) | outside2 margin +0.015 (noise 0.013) | vs L0 all +0.000 | leak 0.00
+iso    raw    L02 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.003) | outside2 margin +0.004 (noise 0.006) | vs L0 all -0.005 | leak 0.00
+iso    raw    L07 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.002) | outside2 margin +0.004 (noise 0.006) | vs L0 all -0.005 | leak 0.00
+iso    catcen L00 swapped 0.006 ctrl 0.000 margin +0.006 (noise 0.006) | outside2 margin +0.015 (noise 0.013) | vs L0 all +0.000 | leak 0.00
+iso    catcen L09 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.002) | outside2 margin +0.004 (noise 0.006) | vs L0 all -0.005 | leak 0.00
+iso    catcen L23 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.002) | outside2 margin +0.004 (noise 0.006) | vs L0 all -0.005 | leak 0.19
+all    raw    L02 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.003) | outside2 margin +0.004 (noise 0.006) | vs L0 all +0.002 | leak 0.00
+all    raw    L07 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.002) | outside2 margin +0.004 (noise 0.006) | vs L0 all +0.002 | leak 0.00
+all    catcen L09 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.002) | outside2 margin +0.004 (noise 0.006) | vs L0 all +0.002 | leak 0.00
+all    catcen L13 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.002) | outside2 margin +0.004 (noise 0.006) | vs L0 all +0.002 | leak 0.00
+all    catcen L14 swapped 0.003 ctrl 0.000 margin +0.003 (noise 0.004) | outside2 margin +0.004 (noise 0.006) | vs L0 all +0.003 | leak 0.00
+all    catcen L17 swapped 0.003 ctrl 0.000 margin +0.003 (noise 0.004) | outside2 margin +0.000 (noise 0.000) | vs L0 all +0.003 | leak 0.00
+all    catcen L18 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.002) | outside2 margin +0.000 (noise 0.000) | vs L0 all +0.002 | leak 0.00
+all    catcen L19 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.002) | outside2 margin +0.000 (noise 0.000) | vs L0 all +0.002 | leak 0.00
+all    catcen L20 swapped 0.018 ctrl 0.000 margin +0.018 (noise 0.010) | outside2 margin +0.000 (noise 0.000) | vs L0 all +0.018 | leak 0.00
+all    catcen L21 swapped 0.008 ctrl 0.000 margin +0.008 (noise 0.007) | outside2 margin +0.000 (noise 0.000) | vs L0 all +0.008 | leak 0.00
+all    catcen L22 swapped 0.033 ctrl 0.000 margin +0.033 (noise 0.014) | outside2 margin +0.008 (noise 0.010) | vs L0 all +0.033 | leak 0.03
+all    catcen L23 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.002) | outside2 margin +0.004 (noise 0.006) | vs L0 all +0.002 | leak 0.19
+== STOP GATE: NO CANDIDATE passes on train -> STOP, report to owner

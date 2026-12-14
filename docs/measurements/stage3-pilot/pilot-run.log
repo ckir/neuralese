@@ -1,0 +1,9 @@
+index, name, memory.used [MiB]
+0, NVIDIA RTX PRO 4000 Blackwell, 2 MiB
+1, NVIDIA RTX PRO 4000 Blackwell, 2 MiB
+{"n_items": 628, "seconds": 20.897042989730835, "gpu": {"device": "cuda", "gpu": "NVIDIA RTX PRO 4000 Blackwell", "gpu_peak_mb": 6078.2}}
+all    catcen L22 swapped 0.033 ctrl 0.000 margin +0.033 (noise 0.014) | outside2 margin +0.008 (noise 0.010) | vs L0 all +0.033 | leak 0.03
+all    catcen L23 swapped 0.002 ctrl 0.000 margin +0.002 (noise 0.002) | outside2 margin +0.004 (noise 0.006) | vs L0 all +0.002 | leak 0.19
+== STOP GATE: NO CANDIDATE passes on train -> STOP, report to owner
+overlay          16G  9.9G  6.2G  62% /
+PILOT-DONE

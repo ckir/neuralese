@@ -1,0 +1,30 @@
+Loading weights:   0%|          | 0/338 [00:00<?, ?it/s]Loading weights:   0%|          | 1/338 [00:00<01:12,  4.67it/s]Loading weights:  17%|█▋        | 56/338 [00:00<00:01, 219.99it/s]Loading weights:  26%|██▌       | 88/338 [00:00<00:01, 240.40it/s]Loading weights:  35%|███▍      | 118/338 [00:00<00:01, 214.75it/s]Loading weights:  43%|████▎     | 147/338 [00:00<00:00, 231.86it/s]Loading weights:  51%|█████     | 173/338 [00:00<00:00, 237.29it/s]Loading weights:  59%|█████▉    | 199/338 [00:00<00:00, 242.32it/s]Loading weights:  67%|██████▋   | 225/338 [00:01<00:00, 243.34it/s]Loading weights:  74%|███████▍  | 251/338 [00:01<00:00, 226.00it/s]Loading weights:  81%|████████▏ | 275/338 [00:01<00:00, 200.62it/s]Loading weights:  90%|████████▉ | 303/338 [00:01<00:00, 217.09it/s]Loading weights: 100%|██████████| 338/338 [00:01<00:00, 232.07it/s]
+readout layer 0 done 26s
+readout layer 1 done 51s
+readout layer 2 done 77s
+readout layer 3 done 103s
+readout layer 4 done 132s
+readout layer 5 done 160s
+readout layer 6 done 186s
+readout layer 7 done 213s
+readout layer 8 done 239s
+readout layer 9 done 265s
+readout layer 10 done 292s
+readout layer 11 done 318s
+readout layer 12 done 344s
+readout layer 13 done 370s
+readout layer 14 done 395s
+readout layer 15 done 419s
+readout layer 16 done 444s
+readout layer 17 done 469s
+readout layer 18 done 493s
+readout layer 19 done 514s
+readout layer 20 done 539s
+readout layer 21 done 564s
+readout layer 22 done 588s
+readout layer 23 done 613s
+readout layer 24 done 637s
+readout layer 25 done 662s
+readout layer 26 done 687s
+readout layer 27 done 712s
+readout layer 28 done 737s

@@ -1,0 +1,2 @@
+Loading weights:   0%|          | 0/338 [00:00<?, ?it/s]Loading weights:  22%|██▏       | 75/338 [00:00<00:00, 725.77it/s]Loading weights:  44%|████▍     | 150/338 [00:00<00:00, 739.68it/s]Loading weights:  66%|██████▋   | 224/338 [00:00<00:00, 738.54it/s]Loading weights:  88%|████████▊ | 298/338 [00:00<00:00, 732.82it/s]Loading weights: 100%|██████████| 338/338 [00:00<00:00, 779.90it/s]
+{"n_items": 628, "seconds": 20.897042989730835, "gpu": {"device": "cuda", "gpu": "NVIDIA RTX PRO 4000 Blackwell", "gpu_peak_mb": 6078.2}}
