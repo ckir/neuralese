@@ -43,7 +43,7 @@ they are tracked debt in the anomalies log. Add new entries under a dated headin
   `src/neuralese/thoughts/model.py:243`.
 - **The final-test refusal race in `run_count` is not driven**: if the marker appears between the check and
   its creation, only the message differs. Compensation: the marker is created with mode `"x"`, so the second
-  run still stops (`src/neuralese/stage0.py:421`). Anchor: `src/neuralese/stage0.py:423-425`.
+  run still stops (`src/neuralese/stage0.py:519`). Anchor: `src/neuralese/stage0.py:521-523`.
 
 ## 2026-12-13 (test audit of feat/stage2-messages)
 
@@ -52,7 +52,7 @@ they are tracked debt in the anomalies log. Add new entries under a dated headin
   corpus (47,041 rounds; `src/neuralese/fetch.py:38-39` returns the cached file only when its SHA-256
   matches, and a download that does not match is refused), so every condition has far more than two rounds.
   Compensation: that pin, and the refusal itself raising a `ValueError` that names the condition and the
-  count. Anchors: `src/neuralese/messages/score.py:219`, `src/neuralese/messages/translate.py:307`,
+  count. Anchors: `src/neuralese/messages/score.py:220`, `src/neuralese/messages/translate.py:307`,
   `docs/measurements/stage2/diagnose.py:164`.
 - **`_check_vocabulary` is not driven through `translate_vector`, `calibrate` or `score_split`** (it is
   pinned through `items.py`). Every caller gets its listener and vocabulary as one pair from
