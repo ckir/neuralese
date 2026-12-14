@@ -4,6 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
+**Deprecated 2026-12-15 (owner ruling): superseded by https://github.com/ckir/neuralese-ng. This repository is
+kept as the record of a closed proof of concept; do not start new work here.**
+
 A translator for "neuralese" (vectors AI models use internally or send to each other) into English, where every
 translation is scored against ground truth that does not come from the translator, beside trivial baselines and a
 meaningless-vector control. The design, with every owner ruling, is
