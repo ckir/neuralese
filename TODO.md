@@ -19,11 +19,3 @@ commit that resolves it.
   TF32 was off (`docs/measurements/2026-12-stage3.md`, "Machine facts"). Decide whether the float32 tolerance should
   be looser on a GPU, or the check should compare top tokens there, before the next GPU run that relies on
   `stage0 check`.
-- [ ] Owner decision: whether to do more with the thoughts half after stage 3 closed negative
-  (`docs/measurements/2026-12-stage3.md`). Not tested there: the fitted correction, trained detectors, Pythia-410m or
-  other models, other positions. Any such work is a new experiment; 20 of the 76 development pairs were already seen
-  by the review peer (18 with model outputs, 2 as text) and must be left out or disclosed
-  (`docs/measurements/stage3-pilot/earlier-cpu-checks/seen-out.txt`, `seen-text-out.txt`).
-- [ ] Owner decision: whether to run a stage 2 v2. The test result (`docs/measurements/2026-12-stage2.md`, "Test
-  result") shows the translator is not better than the direct baseline. A v2, for example matching with several
-  half-A listeners, would be a new experiment with its own development choices.
