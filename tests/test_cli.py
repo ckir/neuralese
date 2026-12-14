@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 from neuralese import cli
 
 
@@ -209,3 +212,26 @@ def test_cli_bad_shard_value_says_what_is_wrong(capsys):
     assert "argument --shard: '2/2' is not a shard: I must be below K" in _usage_error(
         capsys, [*base, "--shard", "2/2"]
     )
+
+
+def test_cli_parsing_never_imports_torch():
+    # run in a fresh interpreter: the test process has torch loaded already (conftest imports it)
+    probe = """
+import contextlib, io, sys
+from neuralese import cli
+parser, _ = cli._build_parser()
+parser.parse_args(["stage0", "check"])
+for argv in ([], ["stage0"], ["messages"]):
+    with contextlib.redirect_stdout(io.StringIO()):
+        cli.main(argv)
+for group, action in [("stage0", a) for a in ("check", "measure", "count", "pair")] + [
+    ("messages", a) for a in ("train", "score", "translate")
+]:
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(SystemExit):
+        parser.parse_args([group, action, "--help"])
+parsed = sorted(m for m in ("torch", "transformers") if m in sys.modules)
+import neuralese.stage0  # control: the probe sees torch once a command module is imported
+print(parsed, "torch" in sys.modules)
+"""
+    done = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)
+    assert done.stdout.split() == ["[]", "True"]

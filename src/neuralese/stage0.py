@@ -384,11 +384,17 @@ def _phase_log_path(out: Path) -> Path:
     return Path(str(out) + ".phases.jsonl")
 
 
+class ResultKeptError(OSError):
+    """An exclusive result could not be linked to its path; `filename` names the temporary file that holds it."""
+
+
 def _emit(result: dict, out: Path, *, exclusive: bool = False) -> None:
     """Write the result to `out` whole (never over an existing file when `exclusive`) and print it.
 
     The text goes to a temporary file in the folder of `out` first, so a killed run leaves no truncated `out`.
-    When `exclusive` and `out` exists, FileExistsError is raised and the temporary file is kept: it holds the only copy.
+    When `exclusive` and the written temporary file cannot be linked to `out`, the temporary file is kept, since it
+    holds the only copy, and the error names it as its `filename`: FileExistsError when `out` exists, ResultKeptError
+    for any other OSError (a filesystem without hard links, for one).
     """
     text = json.dumps(result, indent=2)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -397,17 +403,23 @@ def _emit(result: dict, out: Path, *, exclusive: bool = False) -> None:
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             handle.write(text + "\n")
-        if exclusive:
-            os.link(temp, out)  # FileExistsError when out exists
-            temp.unlink()
-        else:
+            if exclusive:
+                handle.flush()
+                os.fsync(handle.fileno())
+        if not exclusive:
             os.replace(temp, out)
-    except FileExistsError as error:
-        raise FileExistsError(errno.EEXIST, f"{out} already exists", str(temp)) from error
     except BaseException:
         with suppress(FileNotFoundError):
             temp.unlink()
         raise
+    if exclusive:
+        try:
+            os.link(temp, out)
+        except FileExistsError as error:
+            raise FileExistsError(errno.EEXIST, f"{out} already exists", str(temp)) from error
+        except OSError as error:
+            raise ResultKeptError(error.errno, f"{out} could not be written: {error}", str(temp)) from error
+        temp.unlink()
     print(text)
 
 
@@ -539,6 +551,17 @@ def run_count(args: argparse.Namespace) -> int:
             f"stage0 count: {out} appeared while the final test ran; the result is in {error.filename}", file=sys.stderr
         )
         return 1
+    except OSError as error:
+        if not args.final_test:
+            raise
+        # the marker is spent, so the final test cannot run again: the result must not be lost
+        print(json.dumps(result, indent=2))
+        kept = f" and kept in {error.filename}" if isinstance(error, ResultKeptError) else ""
+        print(
+            f"stage0 count: the final result could not be written to {out} ({error}); it is printed above{kept}",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
@@ -644,6 +667,16 @@ def run_pair(args: argparse.Namespace) -> int:
                 raise ValueError(f"kept uids that are not train or development questions: {lost}")
         with log.phase("load"):
             lm = load_model(args.model, args.format, device=args.device)
+            # the result carries the inputs' model, revision and format: the pair filters must run on that model
+            loaded = {"model": lm.model_id, "revision": lm.revision, "number_format": lm.number_format}
+            differing = [field for field in loaded if loaded[field] != agreed[field]]
+            if differing:
+                raise ValueError(
+                    "--model and --format load "
+                    + ", ".join(f"{field} {loaded[field]}" for field in differing)
+                    + ", but the inputs were counted with "
+                    + ", ".join(f"{field} {agreed[field]}" for field in differing)
+                )
         with log.phase("pair"):
             pairs, pair_funnel = filter_pairs(
                 lm, make_pairs([by_uid[uid] for uid in uids], seed=agreed["seed"]), clean_names=clean_names
