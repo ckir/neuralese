@@ -558,12 +558,13 @@ def run_count(args: argparse.Namespace) -> int:
         if not args.final_test:
             raise
         # the marker is spent, so the final test cannot run again: the result must not be lost. The notice goes
-        # first, so a broken stdout cannot hide where the kept copy is.
+        # first, so a broken stdout cannot hide where the kept copy is, and a broken stderr cannot stop the print.
         kept = f" and kept in {error.filename}" if isinstance(error, ResultKeptError) else ""
-        print(
-            f"stage0 count: the final result could not be written to {out} ({error}); it is printed below{kept}",
-            file=sys.stderr,
-        )
+        with suppress(OSError):
+            print(
+                f"stage0 count: the final result could not be written to {out} ({error}); it is printed below{kept}",
+                file=sys.stderr,
+            )
         print(json.dumps(result, indent=2))
         return 1
     # printed only once `out` holds the result, outside the handler above: a failing stdout is not a failed write

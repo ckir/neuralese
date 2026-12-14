@@ -1806,6 +1806,29 @@ def test_count_final_test_names_the_kept_copy_even_when_stdout_is_broken(offline
     assert f"kept in {kept}" in capsys.readouterr().err and not out.exists()
 
 
+def test_count_final_test_prints_the_result_it_cannot_write_even_when_stderr_is_broken(
+    offline, tmp_path, capsys, monkeypatch
+):
+    out = tmp_path / "final.json"
+
+    def failing(*args, **kwargs):
+        raise OSError(errno.EIO, "write failed")
+
+    monkeypatch.setattr(stage0.tempfile, "mkstemp", failing)
+    real_print = builtins.print
+
+    def print_(*args, **kwargs):
+        if kwargs.get("file") is sys.stderr:
+            raise BrokenPipeError(errno.EPIPE, "broken pipe")
+        return real_print(*args, **kwargs)
+
+    monkeypatch.setattr(builtins, "print", print_)
+    code, printed, _ = run(
+        capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out)
+    )
+    assert code == 1 and json.loads(printed)["survivors"] >= 0 and not out.exists()
+
+
 def test_cut_final_test_records_its_sample(offline, tmp_path, capsys):
     base = ("count", "--model", "pythia", "--format", "float32", "--final-test", "--out")
     cut, whole = tmp_path / "cut.json", tmp_path / "whole.json"

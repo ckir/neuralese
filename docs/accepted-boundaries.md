@@ -43,7 +43,7 @@ they are tracked debt in the anomalies log. Add new entries under a dated headin
   `src/neuralese/thoughts/model.py:243`.
 - **The final-test refusal race in `run_count` is not driven**: if the marker appears between the check and
   its creation, only the message differs. Compensation: the marker is created with mode `"x"`, so the second
-  run still stops (`src/neuralese/stage0.py:519`). Anchor: `src/neuralese/stage0.py:521-523`.
+  run still stops (`src/neuralese/stage0.py:522`). Anchor: `src/neuralese/stage0.py:524-526`.
 
 ## 2026-12-13 (test audit of feat/stage2-messages)
 
