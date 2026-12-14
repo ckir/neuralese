@@ -388,13 +388,14 @@ class ResultKeptError(OSError):
     """An exclusive result could not be linked to its path; `filename` names the temporary file that holds it."""
 
 
-def _emit(result: dict, out: Path, *, exclusive: bool = False) -> None:
-    """Write the result to `out` whole (never over an existing file when `exclusive`) and print it.
+def _emit(result: dict, out: Path, *, exclusive: bool = False, echo: bool = True) -> None:
+    """Write the result to `out` whole (never over an existing file when `exclusive`) and print it (unless not `echo`).
 
     The text goes to a temporary file in the folder of `out` first, so a killed run leaves no truncated `out`.
     When `exclusive` and the written temporary file cannot be linked to `out`, the temporary file is kept, since it
     holds the only copy, and the error names it as its `filename`: FileExistsError when `out` exists, ResultKeptError
-    for any other OSError (a filesystem without hard links, for one).
+    for any other OSError (a filesystem without hard links, for one). Once `out` holds the result, failing to remove
+    the temporary file is not an error.
     """
     text = json.dumps(result, indent=2)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -419,8 +420,10 @@ def _emit(result: dict, out: Path, *, exclusive: bool = False) -> None:
             raise FileExistsError(errno.EEXIST, f"{out} already exists", str(temp)) from error
         except OSError as error:
             raise ResultKeptError(error.errno, f"{out} could not be written: {error}", str(temp)) from error
-        temp.unlink()
-    print(text)
+        with suppress(OSError):
+            temp.unlink()
+    if echo:
+        print(text)
 
 
 def run_check(args: argparse.Namespace) -> int:
@@ -545,7 +548,7 @@ def run_count(args: argparse.Namespace) -> int:
     if args.final_test:
         del result["survivors_by_split"]
     try:
-        _emit(result, out, exclusive=args.final_test)
+        _emit(result, out, exclusive=args.final_test, echo=False)
     except FileExistsError as error:
         print(
             f"stage0 count: {out} appeared while the final test ran; the result is in {error.filename}", file=sys.stderr
@@ -554,14 +557,17 @@ def run_count(args: argparse.Namespace) -> int:
     except OSError as error:
         if not args.final_test:
             raise
-        # the marker is spent, so the final test cannot run again: the result must not be lost
-        print(json.dumps(result, indent=2))
+        # the marker is spent, so the final test cannot run again: the result must not be lost. The notice goes
+        # first, so a broken stdout cannot hide where the kept copy is.
         kept = f" and kept in {error.filename}" if isinstance(error, ResultKeptError) else ""
         print(
-            f"stage0 count: the final result could not be written to {out} ({error}); it is printed above{kept}",
+            f"stage0 count: the final result could not be written to {out} ({error}); it is printed below{kept}",
             file=sys.stderr,
         )
+        print(json.dumps(result, indent=2))
         return 1
+    # printed only once `out` holds the result, outside the handler above: a failing stdout is not a failed write
+    print(json.dumps(result, indent=2))
     return 0
 
 

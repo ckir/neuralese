@@ -1,3 +1,4 @@
+import builtins
 import ctypes
 import dataclasses
 import errno
@@ -1745,12 +1746,64 @@ def test_count_final_test_prints_the_result_it_cannot_write(offline, tmp_path, c
     assert (tmp_path / "cache" / "final-test-pythia.started").exists()  # the marker is spent
     result = json.loads(printed)
     assert result["survivors"] >= 0 and "survivors_by_split" not in result
-    assert f"could not be written to {out}" in err and "printed above" in err
+    assert f"could not be written to {out}" in err and "printed below" in err
     kept = list(tmp_path.glob(out.name + ".*.part"))
     if failing_call == "link":
         assert len(kept) == 1 and json.loads(kept[0].read_text()) == result and str(kept[0]) in err
     else:
         assert kept == [] and "kept in" not in err
+
+
+def test_emit_exclusive_succeeds_when_only_the_cleanup_fails(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "r.json"
+    real_unlink = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name.endswith(".part"):
+            raise PermissionError(errno.EACCES, "locked by a scanner")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    stage0._emit({"a": 1}, out, exclusive=True)  # out holds the result: a stray temporary file is no failure
+    assert json.loads(out.read_text()) == {"a": 1} and json.loads(capsys.readouterr().out) == {"a": 1}
+
+
+def _stdout_breaks_on_json(monkeypatch):
+    """Make printing a JSON document to stdout raise BrokenPipeError, as a closed pipe does."""
+    real_print = builtins.print
+
+    def print_(*args, **kwargs):
+        if kwargs.get("file") is None and args and str(args[0]).startswith("{"):
+            raise BrokenPipeError(errno.EPIPE, "broken pipe")
+        return real_print(*args, **kwargs)
+
+    monkeypatch.setattr(builtins, "print", print_)
+
+
+def test_count_final_test_with_a_broken_stdout_after_the_write_is_not_a_failed_write(
+    offline, tmp_path, capsys, monkeypatch
+):
+    out = tmp_path / "final.json"
+    _stdout_breaks_on_json(monkeypatch)
+    with pytest.raises(BrokenPipeError) as raised:
+        run(capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out))
+    assert raised.value.__context__ is None  # raised by the one print, not inside a write-failure handler
+    assert "could not be written" not in capsys.readouterr().err
+    assert json.loads(out.read_text())["survivors"] >= 0 and not list(tmp_path.glob("*.part"))
+
+
+def test_count_final_test_names_the_kept_copy_even_when_stdout_is_broken(offline, tmp_path, capsys, monkeypatch):
+    out = tmp_path / "final.json"
+
+    def failing(*args, **kwargs):
+        raise OSError(errno.EIO, "write failed")
+
+    monkeypatch.setattr(stage0.os, "link", failing)
+    _stdout_breaks_on_json(monkeypatch)
+    with pytest.raises(BrokenPipeError):
+        run(capsys, "count", "--model", "pythia", "--format", "float32", "--final-test", "--out", str(out))
+    (kept,) = tmp_path.glob(out.name + ".*.part")
+    assert f"kept in {kept}" in capsys.readouterr().err and not out.exists()
 
 
 def test_cut_final_test_records_its_sample(offline, tmp_path, capsys):
