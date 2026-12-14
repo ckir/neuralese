@@ -13,10 +13,10 @@ sections before changing scoring or training behaviour. Open work is in `TODO.md
 Stages: 0 (environment gate and measurements, `neuralese stage0 ...`) and 1 (scoring core) are built; 2 (messages,
 `neuralese messages ...`) is built and its once-only final test result is recorded in
 `docs/measurements/2026-12-stage2.md`: the translator is **not** better than the direct baseline. That is the
-reported result; whether to run a v2 is an open owner decision (`TODO.md`), so do not tune stage 2 to "fix" it.
+reported result; the owner ruled on 2026-12-14 that there is no v2, so do not tune stage 2 to "fix" it.
 Stage 3 (thoughts, fixed sentences) is closed as a negative result: a training-only pilot on Qwen2.5-1.5B found no
 passing readout, layer and swap method (`docs/measurements/2026-12-stage3.md`, owner ruling 2026-12-14); stage 4 was
-not run, and whether to do more with the thoughts half is an open owner decision (`TODO.md`). The locked environment installs CPU torch (PyTorch CPU index,
+not run, and the owner ruled on 2026-12-14 that there is no further thoughts-half work. The locked environment installs CPU torch (PyTorch CPU index,
 `pyproject.toml`) and the messages half runs on the CPU; the stage 0 commands accept `--device cuda` and were also
 run on a rented GPU box (`docs/measurements/stage0-gpu/`).
 
